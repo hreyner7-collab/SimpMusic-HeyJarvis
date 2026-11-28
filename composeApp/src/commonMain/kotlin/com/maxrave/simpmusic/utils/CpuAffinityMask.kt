@@ -28,3 +28,19 @@ fun selectTwoCoreMask(systemMask: Long): Long {
     }
     return if (selected != 0L) selected else DEFAULT_TWO_CORE_AFFINITY_MASK
 }
+
+/**
+ * Like [selectTwoCoreMask], but spreads the two logical CPUs over two DIFFERENT physical cores and
+ * keeps off CPU 0, where Windows services most interrupts/DPCs (audio included).
+ *
+ * Windows numbers SMT siblings consecutively, so `0x3` (CPU 0 + 1) is ONE physical core shared by
+ * both threads plus the interrupt core: audio underruns and scroll hitches. CPU 2 + CPU 4 (`0x14`)
+ * are two separate cores on SMT and non-SMT CPUs alike, so this is never worse than `0x3`.
+ * Falls back to CPU 0 + CPU 2 (`0x5`), then to [selectTwoCoreMask] on small or sparse masks.
+ */
+fun selectTwoPhysicalCoreMask(systemMask: Long): Long =
+    when {
+        (systemMask and 0x14L) == 0x14L -> 0x14L
+        (systemMask and 0x05L) == 0x05L -> 0x05L
+        else -> selectTwoCoreMask(systemMask)
+    }

@@ -269,4 +269,20 @@ class PerformanceUpgradesTest {
             assertEquals(selected, selected and mask, "Selected mask $selected must be a subset of $mask")
         }
     }
+
+    @Test
+    fun `selectTwoPhysicalCoreMask avoids CPU 0 and SMT siblings when possible`() {
+        assertEquals(0x14L, selectTwoPhysicalCoreMask(0xFFL))
+        assertEquals(0x14L, selectTwoPhysicalCoreMask(-1L))
+        assertEquals(0x05L, selectTwoPhysicalCoreMask(0xFL))
+        // Small / sparse / single-core masks fall back to the plain picker and stay valid subsets.
+        assertEquals(0x3L, selectTwoPhysicalCoreMask(0x3L))
+        assertEquals(0x1L, selectTwoPhysicalCoreMask(0x1L))
+        assertEquals(0x30L, selectTwoPhysicalCoreMask(0xF0L))
+        assertEquals(DEFAULT_TWO_CORE_AFFINITY_MASK, selectTwoPhysicalCoreMask(0L))
+        for (mask in listOf(0x1L, 0x3L, 0xFL, 0xFFL, 0xF0L, -1L, Long.MIN_VALUE)) {
+            val selected = selectTwoPhysicalCoreMask(mask)
+            assertTrue(selected != 0L && selected.countOneBits() <= 2 && selected == (selected and mask))
+        }
+    }
 }

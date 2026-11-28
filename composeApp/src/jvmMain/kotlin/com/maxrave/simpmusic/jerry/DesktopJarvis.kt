@@ -146,7 +146,9 @@ object DesktopJarvis {
         thread =
             Thread({ supervise() }, "hey-jarvis").apply {
                 isDaemon = true
-                priority = Thread.NORM_PRIORITY
+                // Below normal: Vosk decoding shares the 2-core budget with mpv's audio and the UI, and
+                // must yield to them instead of causing underruns or dropped frames.
+                priority = Thread.NORM_PRIORITY - 1
                 start()
             }
     }

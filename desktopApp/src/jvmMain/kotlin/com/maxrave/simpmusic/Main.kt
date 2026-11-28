@@ -1,7 +1,7 @@
 package com.maxrave.simpmusic
 
 import com.maxrave.simpmusic.utils.DEFAULT_TWO_CORE_AFFINITY_MASK
-import com.maxrave.simpmusic.utils.selectTwoCoreMask
+import com.maxrave.simpmusic.utils.selectTwoPhysicalCoreMask
 import com.sun.jna.Library
 import com.sun.jna.Memory
 import com.sun.jna.Native
@@ -96,7 +96,7 @@ internal object WindowsProcessOptimizer {
 
     @Volatile private var installed = false
 
-    internal fun computeTwoCoreMask(systemMask: Long): Long = selectTwoCoreMask(systemMask)
+    internal fun computeTwoCoreMask(systemMask: Long): Long = selectTwoPhysicalCoreMask(systemMask)
 
     fun install() {
         if (!isWindows || installed) return
