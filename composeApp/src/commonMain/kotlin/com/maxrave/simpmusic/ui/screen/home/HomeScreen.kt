@@ -286,8 +286,16 @@ fun HomeScreen(
     navController: NavController,
 ) {
     val coroutineScope = rememberCoroutineScope()
-    val scrollState = rememberLazyListState()
-    val isScrollingUp by scrollState.isScrollingUp()
+    val isDesktop = getPlatform() == Platform.Desktop
+    val scrollState =
+        if (isDesktop) {
+            androidx.compose.foundation.lazy.rememberLazyListState(
+                prefetchStrategy = androidx.compose.foundation.lazy.LazyListPrefetchStrategy(nestedPrefetchItemCount = 6),
+            )
+        } else {
+            rememberLazyListState()
+        }
+    val isScrollingUp = if (isDesktop) true else scrollState.isScrollingUp().value
     val accountInfo by viewModel.accountInfo.collectAsStateWithLifecycle()
     val homeData by viewModel.homeItemList.collectAsStateWithLifecycle()
     // Any shelf YouTube heads with the listener's own avatar over its title (Listen again is one of
@@ -431,15 +439,17 @@ fun HomeScreen(
     // the row its sibling (nesting the row inside the source is the RuntimeShader feedback loop).
     val chipBackdrop = rememberBackdrop(MaterialTheme.colorScheme.background)
 
-    LaunchedEffect(scrollState) {
-        snapshotFlow { scrollState.firstVisibleItemIndex }
-            .collect {
-                if (it <= 1) {
-                    onScrolling.invoke(true)
-                } else {
-                    onScrolling.invoke(isScrollingUp)
+    if (!isDesktop) {
+        LaunchedEffect(scrollState) {
+            snapshotFlow { scrollState.firstVisibleItemIndex }
+                .collect {
+                    if (it <= 1) {
+                        onScrolling.invoke(true)
+                    } else {
+                        onScrolling.invoke(isScrollingUp)
+                    }
                 }
-            }
+        }
     }
 
     val onRefresh: () -> Unit = {
@@ -743,13 +753,18 @@ fun HomeScreen(
         )
     }
 
-    CompositionLocalProvider(LocalIsScrolling provides scrollState.isScrollInProgress) {
+    val enableBlur = com.maxrave.simpmusic.utils.LocalPerformanceSettings.current.enableBlur
+    val reduceAnimations = com.maxrave.simpmusic.utils.LocalPerformanceSettings.current.reduceAnimations
+    val quickPicksTitle = stringResource(Res.string.quick_picks)
+    // Only read scrollState.isScrollInProgress when blur is actually enabled; on Windows mouse-wheel
+    // scrolling, reading isScrollInProgress at the root recomposes the entire HomeScreen on every wheel tick.
+    CompositionLocalProvider(LocalIsScrolling provides (enableBlur && scrollState.isScrollInProgress)) {
     Box {
         PullToRefreshBox(
             modifier =
                 Modifier
                     .then(if (LocalLiquidGlassEnabled.current) Modifier.layerBackdrop(chipBackdrop) else Modifier)
-                    .then(if (!atTop) Modifier.optionalHazeSource(hazeState) else Modifier),
+                    .then(if (enableBlur && !atTop) Modifier.optionalHazeSource(hazeState) else Modifier),
             state = pullToRefreshState,
             onRefresh = onRefresh,
             isRefreshing = isRefreshing,
@@ -794,7 +809,7 @@ fun HomeScreen(
                         itemsIndexed(
                             homeShelves,
                             key = { index, item -> "${item.title}_$index" },
-                            contentType = { _, item -> item::class.simpleName },
+                            contentType = { _, item -> if (item.title == quickPicksTitle) "quick_picks" else "shelf" },
                         ) { index, item ->
                             Box {
                                 if (index == 0) {
@@ -827,7 +842,7 @@ fun HomeScreen(
                                                     ImageRequest
                                                         .Builder(LocalPlatformContext.current)
                                                         .data(headerImage)
-                                                        .crossfade(120)
+                                                        .crossfade(!reduceAnimations)
                                                         .build(),
                                                 contentDescription = null,
                                                 contentScale = ContentScale.Crop,

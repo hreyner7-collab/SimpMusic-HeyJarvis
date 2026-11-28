@@ -151,7 +151,8 @@ fun HomeItem(
     var bottomSheetShow by remember { mutableStateOf(false) }
 
     val lazyListState = rememberLazyListState()
-    val snapperFlingBehavior = rememberSnapFlingBehavior(SnapLayoutInfoProvider(lazyListState = lazyListState))
+    val snapProvider = remember(lazyListState) { SnapLayoutInfoProvider(lazyListState = lazyListState) }
+    val snapperFlingBehavior = rememberSnapFlingBehavior(snapProvider)
 
     var track by remember { mutableStateOf<Track?>(null) }
 
@@ -170,7 +171,14 @@ fun HomeItem(
             state = lazyListState,
             flingBehavior = snapperFlingBehavior,
         ) {
-            items(data.contents) { temp ->
+            items(
+                items = data.contents,
+                key = { temp ->
+                    val id = temp?.videoId ?: temp?.browseId ?: temp?.playlistId ?: temp?.title
+                    "${data.title}_${id ?: temp.hashCode()}"
+                },
+                contentType = { "home_card" },
+            ) { temp ->
                 if (temp != null) {
                     HomeContentCard(
                         temp = temp,
@@ -245,7 +253,7 @@ fun HomeSectionHeader(
                         .data(data.thumbnail?.lastOrNull()?.url)
                         .diskCachePolicy(CachePolicy.ENABLED)
                         .diskCacheKey(data.thumbnail?.lastOrNull()?.url)
-                        .crossfade(120)
+                        .crossfade(!com.maxrave.simpmusic.utils.LocalPerformanceSettings.current.reduceAnimations)
                         .build(),
                 contentDescription = "",
                 placeholder = rememberHolderPainter(),
@@ -638,7 +646,7 @@ fun HomeItemContentPlaylist(
                             .data(thumb)
                             .diskCachePolicy(CachePolicy.ENABLED)
                             .diskCacheKey(thumb)
-                            .crossfade(120)
+                            .crossfade(!com.maxrave.simpmusic.utils.LocalPerformanceSettings.current.reduceAnimations)
                             .build(),
                     placeholder =
                         when (data) {
@@ -871,7 +879,7 @@ fun QuickPicksItem(
                     ImageRequest
                         .Builder(LocalPlatformContext.current)
                         .data(data.thumbnails.lastOrNull()?.url)
-                        .crossfade(120)
+                        .crossfade(!com.maxrave.simpmusic.utils.LocalPerformanceSettings.current.reduceAnimations)
                         .diskCacheKey(data.thumbnails.lastOrNull()?.url)
                         .diskCachePolicy(CachePolicy.ENABLED)
                         .build(),
@@ -1009,7 +1017,7 @@ fun HomeItemSong(
                             .data(thumb)
                             .diskCachePolicy(CachePolicy.ENABLED)
                             .diskCacheKey(thumb)
-                            .crossfade(120)
+                            .crossfade(!com.maxrave.simpmusic.utils.LocalPerformanceSettings.current.reduceAnimations)
                             .build(),
                     placeholder = holderPainter,
                     error = holderPainter,
@@ -1113,7 +1121,7 @@ fun HomeItemVideo(
                             .data(thumb)
                             .diskCachePolicy(CachePolicy.ENABLED)
                             .diskCacheKey(thumb)
-                            .crossfade(120)
+                            .crossfade(!com.maxrave.simpmusic.utils.LocalPerformanceSettings.current.reduceAnimations)
                             .build(),
                     placeholder = rememberHolderPainter(),
                     error = rememberHolderPainter(),
@@ -1230,7 +1238,7 @@ fun HomeItemArtist(
                         .data(thumb)
                         .diskCachePolicy(CachePolicy.ENABLED)
                         .diskCacheKey(thumb)
-                        .crossfade(120)
+                        .crossfade(!com.maxrave.simpmusic.utils.LocalPerformanceSettings.current.reduceAnimations)
                         .build(),
                 placeholder = rememberHolderPainter(),
                 error = rememberHolderPainter(),
@@ -1348,7 +1356,7 @@ fun ItemVideoChart(
                         .data(thumb)
                         .diskCachePolicy(CachePolicy.ENABLED)
                         .diskCacheKey(thumb)
-                        .crossfade(120)
+                        .crossfade(!com.maxrave.simpmusic.utils.LocalPerformanceSettings.current.reduceAnimations)
                         .build(),
                 placeholder = rememberHolderPainter(),
                 error = rememberHolderPainter(),
@@ -1461,7 +1469,7 @@ fun ItemArtistChart(
                         .data(thumb)
                         .diskCachePolicy(CachePolicy.ENABLED)
                         .diskCacheKey(thumb)
-                        .crossfade(120)
+                        .crossfade(!com.maxrave.simpmusic.utils.LocalPerformanceSettings.current.reduceAnimations)
                         .build(),
                 placeholder = rememberHolderPainter(),
                 error = rememberHolderPainter(),
@@ -1569,7 +1577,7 @@ fun ItemTrackChart(
                         .data(thumb)
                         .diskCachePolicy(CachePolicy.ENABLED)
                         .diskCacheKey(thumb)
-                        .crossfade(120)
+                        .crossfade(!com.maxrave.simpmusic.utils.LocalPerformanceSettings.current.reduceAnimations)
                         .build(),
                 placeholder = rememberHolderPainter(),
                 error = rememberHolderPainter(),

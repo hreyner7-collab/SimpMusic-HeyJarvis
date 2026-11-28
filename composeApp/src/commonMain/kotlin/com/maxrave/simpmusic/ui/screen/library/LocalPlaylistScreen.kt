@@ -479,7 +479,8 @@ fun LocalPlaylistScreen(
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
 //    Box {
-    CompositionLocalProvider(LocalIsScrolling provides lazyState.isScrollInProgress) {
+    val enableBlur = com.maxrave.simpmusic.utils.LocalPerformanceSettings.current.enableBlur
+    CompositionLocalProvider(LocalIsScrolling provides (enableBlur && lazyState.isScrollInProgress)) {
     LazyColumn(
         modifier =
             Modifier

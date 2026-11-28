@@ -296,8 +296,9 @@ fun LibraryScreen(
     // The floating chip row refracts the page scrolling under it, so the page is the glass source and
     // the row its sibling (nesting the row inside the source is the RuntimeShader feedback loop).
     val chipBackdrop = rememberBackdrop(MaterialTheme.colorScheme.background)
+    val enableBlur = com.maxrave.simpmusic.utils.LocalPerformanceSettings.current.enableBlur
     CompositionLocalProvider(
-        LocalIsScrolling provides (currentFilter == LibraryChipType.YOUR_LIBRARY && yourLibraryListState.isScrollInProgress),
+        LocalIsScrolling provides (enableBlur && currentFilter == LibraryChipType.YOUR_LIBRARY && yourLibraryListState.isScrollInProgress),
     ) {
     Crossfade(
         modifier = Modifier.then(if (LocalLiquidGlassEnabled.current) Modifier.layerBackdrop(chipBackdrop) else Modifier).optionalHazeSource(hazeState),
