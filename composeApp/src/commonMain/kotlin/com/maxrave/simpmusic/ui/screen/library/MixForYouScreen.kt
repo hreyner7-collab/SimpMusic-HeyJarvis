@@ -53,6 +53,8 @@ import com.maxrave.simpmusic.ui.theme.desktopPanelDark
 import com.maxrave.simpmusic.ui.theme.typo
 import com.maxrave.simpmusic.viewModel.LibraryViewModel
 import dev.chrisbanes.haze.HazeInput
+import com.maxrave.simpmusic.extension.optionalBarBlur
+import com.maxrave.simpmusic.extension.optionalHazeSource
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
@@ -138,7 +140,7 @@ fun MixForYouScreen(
         }
     }
 
-    Box(Modifier.hazeSource(hazeState)) {
+    Box(Modifier.optionalHazeSource(hazeState)) {
         // Drawn before the grid, and it SCROLLS AWAY with it like Home's — the draw-phase
         // translation tracks the first row exactly and parks once it has passed; whatever remains
         // at the hand-off sits deep in the scrim tail, so the switch does not pop. Inside the haze
@@ -190,7 +192,7 @@ fun MixForYouScreen(
                         Modifier.background(Color.Transparent)
                     } else {
                         // AlbumScreen's bar recipe, thinned to 0.3 — see SettingScreen.
-                        Modifier.hazeBlur(HazeInput.Sources(hazeState), barBlurStyle(pageBackground, 0.3f))
+                        Modifier.optionalBarBlur(hazeState, pageBackground, 0.3f)
                     },
                 ).onGloballyPositioned { coordinates ->
                     topAppBarHeight = with(density) { coordinates.size.height.toDp() }

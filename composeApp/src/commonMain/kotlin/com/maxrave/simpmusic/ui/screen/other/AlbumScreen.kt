@@ -118,6 +118,8 @@ import com.maxrave.simpmusic.viewModel.SharedViewModel
 import com.maxrave.simpmusic.viewModel.SongSelectionViewModel
 import com.maxrave.simpmusic.viewModel.UIEvent
 import dev.chrisbanes.haze.HazeInput
+import com.maxrave.simpmusic.extension.optionalBarBlur
+import com.maxrave.simpmusic.extension.optionalHazeSource
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
@@ -236,7 +238,7 @@ fun AlbumScreen(
                         Modifier
                             .fillMaxWidth()
                             .background(mutedPaletteBg)
-                            .hazeSource(hazeState),
+                            .optionalHazeSource(hazeState),
                     state = lazyState,
                 ) {
                     item(contentType = "header") {
@@ -985,7 +987,7 @@ fun AlbumScreen(
                                 containerColor = Color.Transparent,
                             ),
                         modifier =
-                            Modifier.hazeBlur(HazeInput.Sources(hazeState), barBlurStyle(mutedPaletteBg, 0.55f)),
+                            Modifier.optionalBarBlur(hazeState, mutedPaletteBg, 0.55f),
                     )
                 }
                 AnimatedVisibility(
@@ -1000,7 +1002,7 @@ fun AlbumScreen(
                         },
                         onOpenActions = { showSelectionSheet = true },
                         modifier =
-                            Modifier.hazeBlur(HazeInput.Sources(hazeState), barBlurStyle(mutedPaletteBg, 0.55f)),
+                            Modifier.optionalBarBlur(hazeState, mutedPaletteBg, 0.55f),
                     )
                 }
                 if (showSelectionSheet) {

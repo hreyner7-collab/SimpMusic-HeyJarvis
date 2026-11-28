@@ -81,6 +81,8 @@ import com.maxrave.simpmusic.ui.theme.typo
 import com.maxrave.simpmusic.viewModel.BrowseUIState
 import com.maxrave.simpmusic.viewModel.BrowseViewModel
 import dev.chrisbanes.haze.HazeInput
+import com.maxrave.simpmusic.extension.optionalBarBlur
+import com.maxrave.simpmusic.extension.optionalHazeSource
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
@@ -179,7 +181,7 @@ fun BrowseScreen(
         Box(
             Modifier
                 .fillMaxSize()
-                .hazeSource(hazeState),
+                .optionalHazeSource(hazeState),
         ) {
             // Drawn before the list and scrolled away with it, as on Mix for you: the draw-phase
             // translation tracks the first row and parks once it has passed.
@@ -305,7 +307,7 @@ fun BrowseScreen(
                     if (atTop) {
                         Modifier.background(Color.Transparent)
                     } else {
-                        Modifier.hazeBlur(HazeInput.Sources(hazeState), barBlurStyle(pageBackground, 0.3f))
+                        Modifier.optionalBarBlur(hazeState, pageBackground, 0.3f)
                     },
                 ),
             ) {

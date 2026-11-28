@@ -84,6 +84,8 @@ import com.maxrave.simpmusic.viewModel.LibraryDynamicPlaylistViewModel
 import com.maxrave.simpmusic.viewModel.SongSelectionViewModel
 import com.maxrave.simpmusic.viewModel.SharedViewModel
 import dev.chrisbanes.haze.HazeInput
+import com.maxrave.simpmusic.extension.optionalHazeSource
+import com.maxrave.simpmusic.extension.optionalUltraThinBarBlur
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
@@ -211,7 +213,7 @@ fun LibraryDynamicPlaylistScreen(
     val listState = rememberLazyListState()
     LazyColumn(
         state = listState,
-        modifier = Modifier.hazeSource(hazeState),
+        modifier = Modifier.optionalHazeSource(hazeState),
         contentPadding = innerPadding,
     ) {
         item {
@@ -699,7 +701,7 @@ fun LibraryDynamicPlaylistScreen(
                 },
                 modifier =
                     Modifier
-                        .hazeBlur(HazeInput.Sources(hazeState), ultraThinBarStyle()),
+                        .optionalUltraThinBarBlur(hazeState),
                 colors =
                     TopAppBarDefaults.topAppBarColors(
                         containerColor = Color.Transparent,

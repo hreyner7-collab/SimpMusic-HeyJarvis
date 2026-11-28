@@ -188,6 +188,8 @@ import com.mikepenz.aboutlibraries.ui.compose.m3.LibrariesContainer
 import com.mikepenz.aboutlibraries.ui.compose.m3.libraryColors
 import com.mikepenz.aboutlibraries.ui.compose.produceLibraries
 import dev.chrisbanes.haze.HazeInput
+import com.maxrave.simpmusic.extension.optionalBarBlur
+import com.maxrave.simpmusic.extension.optionalHazeSource
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
@@ -738,7 +740,7 @@ fun SettingScreen(
         modifier =
             Modifier
                 .padding(horizontal = listSidePadding)
-                .hazeSource(hazeState),
+                .optionalHazeSource(hazeState),
     ) {
         item(key = "user_interface") {
             Column {
@@ -3873,7 +3875,7 @@ fun SettingScreen(
             // The house recipe from AlbumScreen's bars, thinned: ultraThin's built-in tint stacked
             // on this page's dark ground read as a solid lid. 0.3 keeps the blur doing the work and
             // the tint only settling legibility.
-            modifier = Modifier.hazeBlur(HazeInput.Sources(hazeState), barBlurStyle(settingBarTint, 0.3f)),
+            modifier = Modifier.optionalBarBlur(hazeState, settingBarTint, 0.3f),
         )
     }
 }

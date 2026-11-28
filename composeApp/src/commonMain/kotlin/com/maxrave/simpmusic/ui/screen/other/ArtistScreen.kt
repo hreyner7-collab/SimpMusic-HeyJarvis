@@ -150,6 +150,8 @@ import com.maxrave.simpmusic.viewModel.ArtistViewModel
 import com.maxrave.simpmusic.viewModel.SharedViewModel
 import com.maxrave.simpmusic.viewModel.SongSelectionViewModel
 import dev.chrisbanes.haze.HazeInput
+import com.maxrave.simpmusic.extension.optionalBarBlur
+import com.maxrave.simpmusic.extension.optionalHazeSource
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
@@ -306,7 +308,7 @@ fun ArtistScreen(
                             Modifier
                                 .fillMaxWidth()
                                 .background(mutedPaletteBg)
-                                .hazeSource(hazeState),
+                                .optionalHazeSource(hazeState),
                         state = lazyState,
                     ) {
                         item(contentType = "header") {
@@ -764,7 +766,7 @@ fun ArtistScreen(
                                     containerColor = Color.Transparent,
                                 ),
                             modifier =
-                                Modifier.hazeBlur(HazeInput.Sources(hazeState), barBlurStyle(mutedPaletteBg, 0.55f)),
+                                Modifier.optionalBarBlur(hazeState, mutedPaletteBg, 0.55f),
                         )
                     }
                 }
