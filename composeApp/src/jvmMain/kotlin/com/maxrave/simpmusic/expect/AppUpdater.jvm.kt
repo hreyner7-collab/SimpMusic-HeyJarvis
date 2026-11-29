@@ -1,10 +1,12 @@
 package com.maxrave.simpmusic.expect
 
+import com.maxrave.domain.data.model.update.UpdateData
 import com.maxrave.simpmusic.utils.VersionManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,8 +41,10 @@ actual object AppUpdater {
         activeJob = scope.launch {
             try {
                 _state.value = AppUpdateState.Checking
-                val releaseJson = fetchText(UPDATE_REPO_LATEST_API)
-                val root = Json.parseToJsonElement(releaseJson).jsonObject
+                val releaseJson = fetchText(UPDATE_REPO_RELEASES_API)
+                val root =
+                    selectPlatformRelease(Json.parseToJsonElement(releaseJson).jsonArray, UpdatePlatform.WINDOWS)
+                        ?: throw IllegalStateException("No Windows release was found")
                 val latestTag = root["tag_name"]?.jsonPrimitive?.contentOrNull ?: tagName ?: "latest"
                 if (latestTag != "latest" && !VersionManager.isBehind(latestTag)) {
                     _state.value = AppUpdateState.UpToDate(latestTag)
@@ -193,6 +197,14 @@ actual object AppUpdater {
             }
         }
     }
+
+    actual suspend fun latestRelease(): UpdateData? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                selectPlatformRelease(Json.parseToJsonElement(fetchText(UPDATE_REPO_RELEASES_API)).jsonArray, UpdatePlatform.WINDOWS)
+                    ?.toUpdateData()
+            }.getOrNull()
+        }
 
     private fun resolveInstallDir(localAppData: String): File {
         val appPath = System.getProperty("jpackage.app-path")

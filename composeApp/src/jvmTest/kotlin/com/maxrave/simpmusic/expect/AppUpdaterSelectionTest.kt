@@ -1,0 +1,98 @@
+package com.maxrave.simpmusic.expect
+
+import com.maxrave.simpmusic.utils.isNewerRelease
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class AppUpdaterSelectionTest {
+    private fun release(
+        tag: String,
+        vararg assets: String,
+        published: String = "2026-11-28T00:00:00Z",
+        draft: Boolean = false,
+        prerelease: Boolean = false,
+    ) = """{"tag_name":"$tag","draft":$draft,"prerelease":$prerelease,"published_at":"$published","assets":[${assets.joinToString(",") { """{"name":"$it"}""" }}]}"""
+
+    private fun list(vararg releases: String) = Json.parseToJsonElement("[${releases.joinToString(",")}]").jsonArray
+
+    private fun pick(
+        releases: kotlinx.serialization.json.JsonArray,
+        platform: UpdatePlatform,
+    ) = selectPlatformRelease(releases, platform)?.get("tag_name")?.jsonPrimitive?.contentOrNull
+
+    // Newest first, as GitHub lists them: the PC release is the newest of all.
+    private val published =
+        list(
+            release("pc-v2.6.58-heyjarvis", "SimpMusic-HeyJarvis-v2.6.58-Windows-x64.zip"),
+            release("android-v2.6.57-heyjarvis", "SimpMusic-HeyJarvis-v2.6.57-arm64-release.apk"),
+            release("android-v2.6.52-heyjarvis", "SimpMusic-HeyJarvis-v2.6.52-arm64-release.apk"),
+            release("v2.6.57-heyjarvis", "SimpMusic-HeyJarvis-v2.6.57-Windows-x64.zip"),
+            release("v2.6.52-heyjarvis", "SimpMusic-HeyJarvis-v2.6.52-arm64-release.apk", "SimpMusic-HeyJarvis-v2.6.52-Windows-x64.zip"),
+        )
+
+    @Test
+    fun `each platform gets its own newest release even when the other one is newer`() {
+        assertEquals("android-v2.6.57-heyjarvis", pick(published, UpdatePlatform.ANDROID))
+        assertEquals("pc-v2.6.58-heyjarvis", pick(published, UpdatePlatform.WINDOWS))
+    }
+
+    @Test
+    fun `a newer Android release never reaches PC and a newer PC release never reaches Android`() {
+        val androidNewest =
+            list(
+                release("android-v2.6.60-heyjarvis", "app.apk"),
+                release("pc-v2.6.58-heyjarvis", "SimpMusic-Windows-x64.zip"),
+            )
+        assertEquals("pc-v2.6.58-heyjarvis", pick(androidNewest, UpdatePlatform.WINDOWS))
+        assertEquals("android-v2.6.60-heyjarvis", pick(androidNewest, UpdatePlatform.ANDROID))
+    }
+
+    @Test
+    fun `the highest version wins, not the first listed or the last published`() {
+        val shuffled =
+            list(
+                release("android-v2.6.9-heyjarvis", "a.apk", published = "2026-12-01T00:00:00Z"),
+                release("android-v2.6.10-heyjarvis", "b.apk", published = "2026-01-01T00:00:00Z"),
+            )
+        assertEquals("android-v2.6.10-heyjarvis", pick(shuffled, UpdatePlatform.ANDROID))
+    }
+
+    @Test
+    fun `drafts prereleases and releases without an installer are skipped`() {
+        val noisy =
+            list(
+                release("android-v9.0.0-heyjarvis", "a.apk", draft = true),
+                release("android-v8.0.0-heyjarvis", "a.apk", prerelease = true),
+                release("android-v7.0.0-heyjarvis", "notes.txt"),
+                release("android-v2.6.57-heyjarvis", "a.apk"),
+            )
+        assertEquals("android-v2.6.57-heyjarvis", pick(noisy, UpdatePlatform.ANDROID))
+        assertNull(pick(noisy, UpdatePlatform.WINDOWS))
+    }
+
+    @Test
+    fun `a platform with no release gets null instead of the other platform's file`() {
+        assertNull(pick(list(release("pc-v2.6.58-heyjarvis", "x-Windows-x64.zip")), UpdatePlatform.ANDROID))
+        assertNull(pick(list(release("android-v2.6.57-heyjarvis", "a.apk")), UpdatePlatform.WINDOWS))
+        assertNull(pick(list(), UpdatePlatform.ANDROID))
+    }
+
+    @Test
+    fun `platform tagged releases are compared by their version`() {
+        assertTrue(isNewerRelease(current = "2.6.57", tag = "pc-v2.6.58-heyjarvis"))
+        assertTrue(isNewerRelease(current = "2.6.52", tag = "android-v2.6.57-heyjarvis"))
+        assertFalse(isNewerRelease(current = "2.6.58", tag = "pc-v2.6.58-heyjarvis"))
+        assertFalse(isNewerRelease(current = "2.6.59", tag = "android-v2.6.57-heyjarvis"))
+        assertTrue(isNewerRelease(current = "2.6.9", tag = "android-v2.6.10-heyjarvis"))
+        // Existing plain tags still behave.
+        assertTrue(isNewerRelease(current = "2.2.0", tag = "v2.3.0"))
+        assertFalse(isNewerRelease(current = "2.3.0", tag = "v2.3.0"))
+    }
+}

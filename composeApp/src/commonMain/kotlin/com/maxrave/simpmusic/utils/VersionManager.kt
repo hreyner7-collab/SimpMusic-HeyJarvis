@@ -32,7 +32,8 @@ object VersionManager {
 
 /**
  * True when release [tag] should be offered to a build running [current]. GitHub tags carry a leading
- * "v" ("v2.3.0") and F-Droid's do not ("2.3.0"). It is offered unless it is this very version or this
+ * "v" ("v2.3.0"), HeyJarvis tags a platform ("pc-v2.6.58-heyjarvis", "android-v2.6.58-heyjarvis") and
+ * F-Droid's neither ("2.3.0"). It is offered unless it is this very version or this
  * build is already ahead of it (dev and beta builds run ahead of the latest release). A hotfix
  * ("2.3.0-hf") has the same numbers as the release it fixes, so only its name tells it apart.
  */
@@ -40,10 +41,19 @@ internal fun isNewerRelease(
     current: String,
     tag: String,
 ): Boolean {
-    val release = tag.trim().removePrefix("v").removeSuffix("-heyjarvis")
-    val cur = current.trim().removePrefix("v").removeSuffix("-heyjarvis")
+    val release = releaseVersionOf(tag)
+    val cur = releaseVersionOf(current)
     return release != cur && compareVersions(cur, release) <= 0
 }
+
+/** The bare version in a tag: the platform, leading "v" and "-heyjarvis" taken off. */
+internal fun releaseVersionOf(tag: String): String =
+    tag
+        .trim()
+        .removePrefix("android-")
+        .removePrefix("pc-")
+        .removePrefix("v")
+        .removeSuffix("-heyjarvis")
 
 /** Dotted versions compared number by number, so "2.10.0" is newer than "2.9.0". A suffix such as "-hf" is ignored. */
 internal fun compareVersions(

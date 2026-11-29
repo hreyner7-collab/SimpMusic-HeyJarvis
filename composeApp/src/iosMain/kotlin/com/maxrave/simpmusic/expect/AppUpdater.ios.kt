@@ -1,5 +1,6 @@
 package com.maxrave.simpmusic.expect
 
+import com.maxrave.domain.data.model.update.UpdateData
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -15,4 +16,6 @@ actual object AppUpdater {
     actual fun resetState() {
         _state.value = AppUpdateState.Idle
     }
+
+    actual suspend fun latestRelease(): UpdateData? = null
 }

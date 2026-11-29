@@ -1515,20 +1515,16 @@ class SharedViewModel(
                 platformCurrentTimeMillis().toString(),
             )
             if (updateChannel == DataStoreManager.GITHUB) {
-                updateRepository.checkForGithubReleaseUpdate().collectLatest { response ->
-                    val data = response.data
-                    when (response) {
-                        is Resource.Success if (data != null) -> {
-                            _updateResponse.value = data
-                            showedUpdateDialog = true
-                        }
-
-                        else -> {
-                            log("Check for update error: ${response.message}", LogLevel.WARN)
-                        }
-                    }
-                    _isCheckingUpdate.value = false
+                // Not updateRepository's /releases/latest: Android and PC have separate releases, and this
+                // picks the newest one that carries this platform's installer.
+                val data = com.maxrave.simpmusic.expect.AppUpdater.latestRelease()
+                if (data != null) {
+                    _updateResponse.value = data
+                    showedUpdateDialog = true
+                } else {
+                    log("Check for update error: no release found for this platform", LogLevel.WARN)
                 }
+                _isCheckingUpdate.value = false
             } else if (updateChannel == DataStoreManager.FDROID) {
                 updateRepository.checkForFdroidUpdate().collectLatest { response ->
                     val data = response.data
