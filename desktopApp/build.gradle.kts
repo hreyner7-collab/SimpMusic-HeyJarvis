@@ -151,14 +151,14 @@ compose.desktop {
         mainClass = "com.maxrave.simpmusic.MainKt"
         jvmArgs += listOf(
             "--add-opens=java.base/java.nio=ALL-UNNAMED",
-            // Tight heap + periodic G1 uncommit so Desktop stays under ~400-512 MB RAM with <15ms GC pauses.
-            "-Xms48m",
-            "-Xmx512m",
-            "-XX:MinHeapFreeRatio=10",
-            "-XX:MaxHeapFreeRatio=25",
+            // Balanced G1GC heap headroom (768 MB max) avoids Full GC / Old-Gen thrashing on 2-core Windows
+            // while keeping idle footprint low and pause targets under 20 ms.
+            "-Xms64m",
+            "-Xmx768m",
+            "-XX:MinHeapFreeRatio=15",
+            "-XX:MaxHeapFreeRatio=40",
             "-XX:+UseG1GC",
-            "-XX:MaxGCPauseMillis=15",
-            "-XX:G1PeriodicGCInterval=30000",
+            "-XX:MaxGCPauseMillis=20",
             "-XX:+CompactStrings",
             "-XX:ReservedCodeCacheSize=128m",
             "-XX:InitialCodeCacheSize=24m",

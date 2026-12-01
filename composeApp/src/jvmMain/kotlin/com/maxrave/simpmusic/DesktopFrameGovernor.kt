@@ -115,10 +115,12 @@ object DesktopFrameGovernor : InfiniteAnimationPolicy {
                 window.isShowing && !(window is Frame && (window.extendedState and Frame.ICONIFIED) != 0)
             }
         val active = KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow
+        val isWindows = System.getProperty("os.name", "").contains("win", ignoreCase = true)
+        val focusedInfiniteInterval = if (isWindows) NANOS_PER_SECOND / 20L else 0L
         val next =
             when {
                 appHidden || !anyOnScreen -> Mode.OffScreen
-                active != null -> Mode.OnScreen(0L)
+                active != null -> Mode.OnScreen(focusedInfiniteInterval)
                 else -> Mode.OnScreen(NANOS_PER_SECOND / unfocusedFps.coerceIn(5, 60))
             }
         if (next != mode.value) Logger.d(TAG, "Frames: $next")

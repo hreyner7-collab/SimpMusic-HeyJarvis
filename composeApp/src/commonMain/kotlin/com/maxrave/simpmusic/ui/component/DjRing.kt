@@ -33,26 +33,37 @@ fun DjRing(
     modifier: Modifier = Modifier,
     speaking: Boolean = false,
 ) {
-    val transition = rememberInfiniteTransition(label = "djRing")
-    val talkScale by transition.animateFloat(
-        initialValue = 0.93f,
-        targetValue = 1.1f,
-        animationSpec = infiniteRepeatable(tween(380, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "talkScale",
-    )
-    val idleScale by transition.animateFloat(
-        initialValue = 0.98f,
-        targetValue = 1.03f,
-        animationSpec = infiniteRepeatable(tween(2600, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "idleScale",
-    )
-    val spin by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 2f * PI.toFloat(),
-        animationSpec = infiniteRepeatable(tween(if (speaking) 3500 else 14000, easing = LinearEasing)),
-        label = "spin",
-    )
-    val scale = if (speaking) talkScale else idleScale
+    // On reduced-animation / Windows Ultra Light mode, skip the continuous infinite transition
+    // while idle so Home doesn't recompose & redraw at 144 Hz when sitting still.
+    val animate = speaking || !com.maxrave.simpmusic.utils.LocalPerformanceSettings.current.reduceAnimations
+    val scale: Float
+    val spin: Float
+    if (animate) {
+        val transition = rememberInfiniteTransition(label = "djRing")
+        val talkScale by transition.animateFloat(
+            initialValue = 0.93f,
+            targetValue = 1.1f,
+            animationSpec = infiniteRepeatable(tween(380, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "talkScale",
+        )
+        val idleScale by transition.animateFloat(
+            initialValue = 0.98f,
+            targetValue = 1.03f,
+            animationSpec = infiniteRepeatable(tween(2600, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "idleScale",
+        )
+        val animatedSpin by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 2f * PI.toFloat(),
+            animationSpec = infiniteRepeatable(tween(if (speaking) 3500 else 14000, easing = LinearEasing)),
+            label = "spin",
+        )
+        scale = if (speaking) talkScale else idleScale
+        spin = animatedSpin
+    } else {
+        scale = 1f
+        spin = 0f
+    }
 
     Canvas(modifier) {
         val center = Offset(size.width / 2f, size.height / 2f)
