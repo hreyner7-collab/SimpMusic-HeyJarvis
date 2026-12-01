@@ -19,5 +19,14 @@ Read and apply these rules on EVERY message and EVERY task touching SimpMusic (e
 3. **Never mix Android optimizations into PC or PC optimizations into Android:**
    - Before implementing any update, feature, or performance change, research what **Android** (ART, Media3/ExoPlayer, hardware RenderEffect blur, touch scrolling) needs vs what **Windows PC** (JVM/G1GC, Skiko OpenGL/Direct3D, libmpv/WASAPI, mouse-wheel scrolling, 2-physical-core affinity cap) needs.
    - Gate all platform-specific behavior cleanly (`Platform.Android` vs `Platform.Desktop` / `isWindowsHost()` / `androidMain` vs `jvmMain`) so Android stays blazing fast and Windows stays smooth without cross-platform regressions.
-   - Always keep the Windows 2-physical-core affinity cap (`selectTwoPhysicalCoreMask` / `0x14` off CPU 0), `0.50s` mpv audio buffer, and never commit `.local-signing/` or secrets.
-   - Work strictly inside `C:\Users\henry\Downloads\SimpMusic` (never touch `SimpMusic-dev (1)`).
+   - **Locked-in Windows PC Golden Performance Baseline (`pc-v2.6.61-heyjarvis`, commit `dad4c9d`, core `3660eef`) — NEVER break or revert these on PC updates:**
+     - `skiko.renderApi` default on Windows: `OPENGL` (`desktopApp/.../Main.kt`)
+     - Windows 2-physical-core affinity cap off CPU 0: `selectTwoPhysicalCoreMask` / `0x14` (`Main.kt` + `CpuAffinityMask.kt`)
+     - Desktop JVM flags: `-Xms64m -Xmx768m -XX:MinHeapFreeRatio=15 -XX:MaxHeapFreeRatio=40 -XX:+UseG1GC -XX:MaxGCPauseMillis=20` (`desktopApp/build.gradle.kts`)
+     - `DesktopFrameGovernor.kt`: pace focused infinite background animations to `20 FPS` on Windows (scrolls/clicks stay full refresh rate)
+     - `DjRing.kt`: static when idle + `reduceAnimations` (no 144 Hz idle Skia path redraws)
+     - Zero-copy Haze bypass (`optionalHazeSource` / `optionalBarBlur` / `optionalUltraThinBarBlur`), `LocalIsScrolling` gated on `enableBlur`, 0ms `NavHost` transitions on `reduceAnimations`, cache-first Coil on Windows, `0.50s` mpv `audio-buffer`, and `DesktopJarvis` at `Thread.NORM_PRIORITY - 1`.
+   - **Golden Rollback Backups (if user asks to "go back to v2.6.61"):**
+     - Local backup folder: `C:\Users\henry\Downloads\SimpMusic-Backups\v2.6.61-golden\` (contains `SimpMusic-HeyJarvis-v2.6.61-Setup.exe`, `SimpMusic-HeyJarvis-v2.6.60-arm64-release.apk`, and `RESTORE_MANIFEST.txt`)
+     - Git backup branches/tags on `myfork`: `backup/pc-v2.6.61-golden` + tag `pc-v2.6.61-heyjarvis` (root `dad4c9d`, core `3660eef`) and tag `android-v2.6.60-heyjarvis`.
+   - Never commit `.local-signing/` or secrets, and work strictly inside `C:\Users\henry\Downloads\SimpMusic` (never touch `SimpMusic-dev (1)`).
