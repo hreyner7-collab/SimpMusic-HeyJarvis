@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.Shape
@@ -171,14 +172,14 @@ fun HomeItem(
             state = lazyListState,
             flingBehavior = snapperFlingBehavior,
         ) {
-            items(
+            itemsIndexed(
                 items = data.contents,
-                key = { temp ->
+                key = { idx, temp ->
                     val id = temp?.videoId ?: temp?.browseId ?: temp?.playlistId ?: temp?.title
-                    "${data.title}_${id ?: temp.hashCode()}"
+                    "${data.title}_${idx}_${id.orEmpty()}"
                 },
-                contentType = { "home_card" },
-            ) { temp ->
+                contentType = { _, _ -> "home_card" },
+            ) { _, temp ->
                 if (temp != null) {
                     HomeContentCard(
                         temp = temp,
