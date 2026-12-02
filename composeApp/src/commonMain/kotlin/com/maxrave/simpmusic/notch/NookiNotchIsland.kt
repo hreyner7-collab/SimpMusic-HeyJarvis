@@ -90,6 +90,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.maxrave.domain.data.model.metadata.Line
+import com.maxrave.simpmusic.expect.shareUrl
 import com.maxrave.simpmusic.extension.parseRichSyncWords
 import com.maxrave.simpmusic.ui.component.activeIndexAt
 import com.maxrave.simpmusic.ui.icon.Favorite
@@ -99,6 +100,7 @@ import com.maxrave.simpmusic.ui.icon.MusicNote
 import com.maxrave.simpmusic.ui.icon.OpenInFull
 import com.maxrave.simpmusic.ui.icon.Pause
 import com.maxrave.simpmusic.ui.icon.PlayArrow
+import com.maxrave.simpmusic.ui.icon.Share
 import com.maxrave.simpmusic.ui.icon.SimpIcons
 import com.maxrave.simpmusic.ui.icon.SkipNext
 import com.maxrave.simpmusic.ui.icon.SkipPrevious
@@ -116,6 +118,22 @@ import kotlin.math.roundToLong
 import kotlin.math.sin
 
 /**
+ * Builds the canonical YouTube Music share URL for a Notch track, stripping any internal
+ * `"Video"` prefix and returning null for blank or local-only track IDs.
+ */
+fun buildNotchTrackShareUrl(videoId: String): String? {
+    val clean = videoId.trim().removePrefix("Video").trim()
+    if (clean.isBlank()) return null
+    if (clean.startsWith("local_", ignoreCase = true) ||
+        clean.startsWith("content://", ignoreCase = true) ||
+        clean.startsWith("file://", ignoreCase = true)
+    ) {
+        return null
+    }
+    return "https://music.youtube.com/watch?v=$clean"
+}
+
+/**
  * Shared 1-to-1 clone of Nooki's Dynamic Island / Now Notch pill & Expanded Music Card.
  * Used identically on Android (inside [NotchOverlayService]) and Desktop (inside [DesktopNowNotchWindow]).
  */
@@ -131,6 +149,7 @@ fun NookiNotchIsland(
     onSeekFraction: (Float) -> Unit,
     onSeekMs: (Long) -> Unit,
     onOpenApp: () -> Unit,
+    onShare: (() -> Unit)? = null,
     onHide: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -255,6 +274,13 @@ fun NookiNotchIsland(
                     onPlayPause = onPlayPause,
                     onNext = onNext,
                     onToggleLike = onToggleLike,
+                    onShare =
+                        onShare ?: {
+                            val url = buildNotchTrackShareUrl(state.videoId)
+                            if (url != null) {
+                                shareUrl(state.title.ifBlank { "SimpMusic" }, url)
+                            }
+                        },
                     onSeekFraction = onSeekFraction,
                     onSeekMs = onSeekMs,
                     onOpenApp = onOpenApp,
@@ -463,6 +489,7 @@ private fun NookiExpandedMusicCard(
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     onToggleLike: () -> Unit,
+    onShare: () -> Unit,
     onSeekFraction: (Float) -> Unit,
     onSeekMs: (Long) -> Unit,
     onOpenApp: () -> Unit,
@@ -588,22 +615,57 @@ private fun NookiExpandedMusicCard(
                 onSeekFraction = onSeekFraction,
             )
 
-            // Bottom Controls Row (Like / Prev / Play-Pause / Next / Open-or-Collapse)
+            // Bottom Controls Row (Like + Share / Prev / Play-Pause / Next / Open + Collapse)
+            val canShare = buildNotchTrackShareUrl(state.videoId) != null
+            var shareFeedbackTick by remember(state.videoId) { mutableStateOf(0) }
+            var showShareAck by remember(state.videoId) { mutableStateOf(false) }
+            LaunchedEffect(shareFeedbackTick) {
+                if (shareFeedbackTick > 0) {
+                    showShareAck = true
+                    kotlinx.coroutines.delay(1400L)
+                    showShareAck = false
+                }
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    modifier = Modifier.size(34.dp).clip(CircleShape).clickable(onClick = onToggleLike),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = if (state.isLiked) SimpIcons.Favorite else SimpIcons.FavoriteBorder,
-                        contentDescription = "Like",
-                        tint = if (state.isLiked) primaryColor else Color.White.copy(alpha = 0.72f),
-                        modifier = Modifier.size(20.dp),
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Box(
+                        modifier = Modifier.size(32.dp).clip(CircleShape).clickable(onClick = onToggleLike),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (state.isLiked) SimpIcons.Favorite else SimpIcons.FavoriteBorder,
+                            contentDescription = "Like",
+                            tint = if (state.isLiked) primaryColor else Color.White.copy(alpha = 0.72f),
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .clickable(enabled = canShare) {
+                                    onShare()
+                                    shareFeedbackTick++
+                                },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = SimpIcons.Share,
+                            contentDescription = "Share track",
+                            tint =
+                                when {
+                                    showShareAck -> primaryColor
+                                    canShare -> Color.White.copy(alpha = 0.72f)
+                                    else -> Color.White.copy(alpha = 0.28f)
+                                },
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
                 }
 
                 Box(

@@ -832,7 +832,7 @@ class SharedViewModel(
                             nextLyricLine = nextLine,
                             popupBanner = s.popupBanner,
                             progressFraction = progress,
-                            isLiked = s.likeStatus == YouTubeLikeStatus.LIKE,
+                            isLiked = s.controller.isLiked,
                             accentColorArgb = cachedPalette.first,
                             secondaryColorArgb = cachedPalette.second,
                         )

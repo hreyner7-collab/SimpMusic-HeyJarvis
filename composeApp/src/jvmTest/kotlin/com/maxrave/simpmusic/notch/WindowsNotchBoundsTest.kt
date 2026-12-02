@@ -1,6 +1,7 @@
 package com.maxrave.simpmusic.notch
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import java.awt.Rectangle
 
@@ -28,5 +29,15 @@ class WindowsNotchBoundsTest {
                 topOffsetDp = 12,
             )
         assertEquals(Rectangle(314, 40, 372, 316), expanded)
+    }
+
+    @Test
+    fun `buildNotchTrackShareUrl strips Video prefix and rejects local or blank ids`() {
+        assertEquals("https://music.youtube.com/watch?v=V34DRNPVX0o", buildNotchTrackShareUrl("V34DRNPVX0o"))
+        assertEquals("https://music.youtube.com/watch?v=V34DRNPVX0o", buildNotchTrackShareUrl("VideoV34DRNPVX0o"))
+        assertNull(buildNotchTrackShareUrl(""))
+        assertNull(buildNotchTrackShareUrl("   "))
+        assertNull(buildNotchTrackShareUrl("local_12345"))
+        assertNull(buildNotchTrackShareUrl("file:///music/song.mp3"))
     }
 }

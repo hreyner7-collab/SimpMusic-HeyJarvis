@@ -29,7 +29,7 @@ import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.WindowState
 import com.maxrave.domain.manager.DataStoreManager
-import com.maxrave.domain.mediaservice.handler.MediaPlayerHandler
+import com.maxrave.simpmusic.expect.shareUrl
 import com.maxrave.simpmusic.ui.component.MacWindowDrag
 import com.maxrave.simpmusic.utils.isWindowsHost
 import com.maxrave.simpmusic.viewModel.SharedViewModel
@@ -85,7 +85,6 @@ fun DesktopNowNotchWindow(
     if (!state.hasTrack && state.settings.idleMode == NowNotchIdleMode.HIDDEN) return
 
     val dataStoreManager = koinInject<DataStoreManager>()
-    val mediaPlayerHandler = koinInject<MediaPlayerHandler>()
     val scope = rememberCoroutineScope()
     var expanded by remember { mutableStateOf(false) }
 
@@ -194,7 +193,12 @@ fun DesktopNowNotchWindow(
                 onPrevious = { sharedViewModel.onUIEvent(UIEvent.Previous) },
                 onPlayPause = { sharedViewModel.onUIEvent(UIEvent.PlayPause) },
                 onNext = { sharedViewModel.onUIEvent(UIEvent.Next) },
-                onToggleLike = { mediaPlayerHandler.toggleLike() },
+                onToggleLike = { sharedViewModel.onUIEvent(UIEvent.ToggleLike) },
+                onShare = {
+                    buildNotchTrackShareUrl(liveState.videoId)?.let { url ->
+                        shareUrl(liveState.title.ifBlank { "SimpMusic" }, url)
+                    }
+                },
                 onSeekFraction = { frac ->
                     sharedViewModel.onUIEvent(UIEvent.UpdateProgress((frac.coerceIn(0f, 1f) * 100f)))
                 },

@@ -230,7 +230,21 @@ class NotchOverlayService :
                         onPrevious = { vm?.onUIEvent(UIEvent.Previous) },
                         onPlayPause = { vm?.onUIEvent(UIEvent.PlayPause) },
                         onNext = { vm?.onUIEvent(UIEvent.Next) },
-                        onToggleLike = { handler?.toggleLike() },
+                        onToggleLike = { vm?.onUIEvent(UIEvent.ToggleLike) ?: handler?.toggleLike() },
+                        onShare = {
+                            com.maxrave.simpmusic.notch.buildNotchTrackShareUrl(state.videoId)?.let { url ->
+                                val shareIntent =
+                                    Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, url)
+                                    }
+                                val chooser =
+                                    Intent.createChooser(shareIntent, state.title.ifBlank { "Share track" }).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                runCatching { startActivity(chooser) }
+                            }
+                        },
                         onSeekFraction = { frac ->
                             val clamped = (frac.coerceIn(0f, 1f) * 100f)
                             vm?.onUIEvent(UIEvent.UpdateProgress(clamped))
