@@ -103,4 +103,19 @@ class AppUpdaterSelectionTest {
         assertEquals("pc-v2.6.67-heyjarvis", pick(pcLatest, UpdatePlatform.WINDOWS))
         assertNull(pick(androidLatest, UpdatePlatform.WINDOWS))
     }
+
+    @Test
+    fun `selectNewestAndroidTag picks highest semantic version and ignores non-android refs`() {
+        val refs =
+            Json.parseToJsonElement(
+                """[
+                    {"ref":"refs/tags/android-v2.6.9-heyjarvis"},
+                    {"ref":"refs/tags/android-v2.6.68-heyjarvis"},
+                    {"ref":"refs/tags/android-v2.6.10-heyjarvis"},
+                    {"ref":"refs/tags/pc-v9.9.9-heyjarvis"}
+                ]""",
+            ).jsonArray
+        assertEquals("android-v2.6.68-heyjarvis", selectNewestAndroidTag(refs))
+        assertNull(selectNewestAndroidTag(Json.parseToJsonElement("[]").jsonArray))
+    }
 }

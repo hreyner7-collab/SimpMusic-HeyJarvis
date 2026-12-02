@@ -27,6 +27,21 @@ const val UPDATE_REPO_LATEST_API =
 const val UPDATE_REPO_RELEASES_API =
     "https://api.github.com/repos/hreyner7-collab/SimpMusic-HeyJarvis/releases?per_page=30"
 
+/** Git refs + tag lookup update in 0 seconds on GitHub (unlike the cached `/releases` list). */
+const val UPDATE_REPO_ANDROID_TAGS_API =
+    "https://api.github.com/repos/hreyner7-collab/SimpMusic-HeyJarvis/git/matching-refs/tags/android-v"
+
+const val UPDATE_REPO_RELEASE_BY_TAG_API_PREFIX =
+    "https://api.github.com/repos/hreyner7-collab/SimpMusic-HeyJarvis/releases/tags/"
+
+internal fun selectNewestAndroidTag(refs: JsonArray): String? =
+    refs
+        .mapNotNull { (it as? JsonObject)?.get("ref")?.jsonPrimitive?.contentOrNull }
+        .filter { it.startsWith("refs/tags/") }
+        .map { it.removePrefix("refs/tags/") }
+        .filter { it.startsWith("android-") }
+        .maxWithOrNull { a, b -> compareVersions(releaseVersionOf(a), releaseVersionOf(b)) }
+
 enum class UpdatePlatform { ANDROID, WINDOWS }
 
 /**

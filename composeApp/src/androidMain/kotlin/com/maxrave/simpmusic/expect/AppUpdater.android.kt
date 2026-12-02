@@ -15,6 +15,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -44,9 +46,8 @@ actual object AppUpdater {
             try {
                 val context = getKoin().get<Context>()
                 _state.value = AppUpdateState.Checking
-                val releaseJson = fetchText(UPDATE_REPO_RELEASES_API)
                 val root =
-                    selectPlatformRelease(Json.parseToJsonElement(releaseJson).jsonArray, UpdatePlatform.ANDROID)
+                    fetchBestAndroidRelease()
                         ?: throw IllegalStateException("No Android release with an APK was found")
                 val latestTag = root["tag_name"]?.jsonPrimitive?.contentOrNull ?: tagName ?: "latest"
                 if (latestTag != "latest" && !VersionManager.isBehind(latestTag)) {
@@ -97,10 +98,27 @@ actual object AppUpdater {
     actual suspend fun latestRelease(): UpdateData? =
         withContext(Dispatchers.IO) {
             runCatching {
-                selectPlatformRelease(Json.parseToJsonElement(fetchText(UPDATE_REPO_RELEASES_API)).jsonArray, UpdatePlatform.ANDROID)
-                    ?.toUpdateData()
+                fetchBestAndroidRelease()?.toUpdateData()
             }.getOrNull()
         }
+
+    /**
+     * Checks GitHub's `git/matching-refs/tags/android-v` + `/releases/tags/<tag>` first for
+     * 0-second update detection (bypassing the ~30-min `/releases` list cache), then falls back
+     * to `/releases?per_page=30` if the newest tag has no published APK release yet.
+     */
+    private fun fetchBestAndroidRelease(): JsonObject? {
+        val instant =
+            runCatching {
+                val refs = Json.parseToJsonElement(fetchText(UPDATE_REPO_ANDROID_TAGS_API)).jsonArray
+                val newestTag = selectNewestAndroidTag(refs) ?: return@runCatching null
+                val obj = Json.parseToJsonElement(fetchText(UPDATE_REPO_RELEASE_BY_TAG_API_PREFIX + newestTag)).jsonObject
+                selectPlatformRelease(JsonArray(listOf(obj)), UpdatePlatform.ANDROID)
+            }.getOrNull()
+        if (instant != null) return instant
+        val releaseJson = fetchText(UPDATE_REPO_RELEASES_API)
+        return selectPlatformRelease(Json.parseToJsonElement(releaseJson).jsonArray, UpdatePlatform.ANDROID)
+    }
 
     private fun openFollowingRedirects(url: String): HttpURLConnection {
         var current = url
