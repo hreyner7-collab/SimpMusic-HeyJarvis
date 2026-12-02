@@ -132,8 +132,10 @@ actual class PlaybackHandoffTransport actual constructor() {
         val onPeer = peerCallback
         val bytes = PlaybackHandoffWire.DISCOVER_PING.toByteArray(StandardCharsets.UTF_8)
         val targets = broadcastAddresses()
+        val unicastHosts = localLanIpv4Addresses().flatMap { PlaybackHandoffWire.buildSubnetSweepHosts(it) }.distinct()
         // Send from a fresh ephemeral UDP socket (port 0) so Windows SO_REUSEADDR on port 49877
-        // never steals unicast beacon replies from peers, and collect replies directly on it.
+        // never steals unicast beacon replies from peers, and include a ~10ms /24 unicast sweep
+        // so phones/PCs across 2.4/5GHz bands are found even when routers drop L2 broadcasts.
         thread(name = "SimpMusic-Handoff-Probe", isDaemon = true) {
             runCatching {
                 DatagramSocket().use { probe ->
@@ -142,6 +144,14 @@ actual class PlaybackHandoffTransport actual constructor() {
                     for (addr in targets) {
                         runCatching {
                             probe.send(DatagramPacket(bytes, bytes.size, addr, PlaybackHandoffWire.UDP_DISCOVERY_PORT))
+                        }
+                    }
+                    for (host in unicastHosts) {
+                        if (!running.get()) break
+                        runCatching {
+                            probe.send(
+                                DatagramPacket(bytes, bytes.size, InetAddress.getByName(host), PlaybackHandoffWire.UDP_DISCOVERY_PORT),
+                            )
                         }
                     }
                     val deadline = System.currentTimeMillis() + 1_800L
@@ -391,6 +401,24 @@ actual class PlaybackHandoffTransport actual constructor() {
             }
         }
         runCatching { result.add(InetAddress.getByName("255.255.255.255")) }
+        return result.toList()
+    }
+
+    private fun localLanIpv4Addresses(): List<String> {
+        val result = LinkedHashSet<String>()
+        runCatching {
+            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching
+            while (interfaces.hasMoreElements()) {
+                val iface = interfaces.nextElement()
+                if (!iface.isUp || iface.isLoopback || iface.isVirtual) continue
+                for (ifAddr in iface.interfaceAddresses) {
+                    val v4 = ifAddr.address as? Inet4Address ?: continue
+                    if (!v4.isLoopbackAddress && !v4.isLinkLocalAddress && v4.isSiteLocalAddress) {
+                        v4.hostAddress?.let { result.add(it) }
+                    }
+                }
+            }
+        }
         return result.toList()
     }
 }

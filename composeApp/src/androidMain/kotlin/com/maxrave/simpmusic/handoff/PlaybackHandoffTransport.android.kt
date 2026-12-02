@@ -1,6 +1,9 @@
 package com.maxrave.simpmusic.handoff
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.os.Build
 import com.maxrave.logger.Logger
@@ -141,20 +144,33 @@ actual class PlaybackHandoffTransport actual constructor() {
         if (!running.get()) return
         val onPeer = peerCallback
         val bytes = PlaybackHandoffWire.DISCOVER_PING.toByteArray(StandardCharsets.UTF_8)
-        val targets = broadcastAddresses()
-        // Use a dedicated ephemeral UDP socket (port 0) so unicast beacon replies from PCs always
-        // return cleanly to this socket without colliding with the passive port-49877 listener.
+        val wifiNet = activeWifiNetwork()
+        val localIp = activeWifiIpv4Address(wifiNet)
+        val broadcastTargets = broadcastAddresses(wifiNet)
+        val unicastHosts = localIp?.let { PlaybackHandoffWire.buildSubnetSweepHosts(it) }.orEmpty()
+        // Bind the ephemeral UDP probe directly to the active Wi-Fi Network so Android never routes
+        // LAN discovery over 5G/4G cellular data, and send both broadcasts and a fast (~10ms) /24
+        // unicast sweep so routers that block L2 broadcast between 2.4/5GHz bands still find PCs.
         thread(name = "SimpMusic-Handoff-Probe", isDaemon = true) {
             runCatching {
                 DatagramSocket().use { probe ->
                     probe.broadcast = true
-                    probe.soTimeout = 1_500
-                    for (addr in targets) {
+                    probe.soTimeout = 1_800
+                    runCatching { wifiNet?.bindSocket(probe) }
+                    for (addr in broadcastTargets) {
                         runCatching {
                             probe.send(DatagramPacket(bytes, bytes.size, addr, PlaybackHandoffWire.UDP_DISCOVERY_PORT))
                         }
                     }
-                    val deadline = System.currentTimeMillis() + 1_800L
+                    for (host in unicastHosts) {
+                        if (!running.get()) break
+                        runCatching {
+                            probe.send(
+                                DatagramPacket(bytes, bytes.size, InetAddress.getByName(host), PlaybackHandoffWire.UDP_DISCOVERY_PORT),
+                            )
+                        }
+                    }
+                    val deadline = System.currentTimeMillis() + 2_200L
                     val buf = ByteArray(4096)
                     while (running.get() && System.currentTimeMillis() < deadline) {
                         try {
@@ -390,8 +406,58 @@ actual class PlaybackHandoffTransport actual constructor() {
         output.flush()
     }
 
-    private fun broadcastAddresses(): List<InetAddress> {
+    private fun activeWifiNetwork(): Network? =
+        runCatching {
+            val ctx = getKoin().getOrNull<Context>() ?: return@runCatching null
+            val cm = ctx.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return@runCatching null
+            val active = cm.activeNetwork
+            if (active != null && cm.getNetworkCapabilities(active)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) {
+                return@runCatching active
+            }
+            @Suppress("DEPRECATION")
+            cm.allNetworks.firstOrNull { net ->
+                cm.getNetworkCapabilities(net)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            }
+        }.getOrNull()
+
+    private fun activeWifiIpv4Address(wifiNet: Network?): String? {
+        runCatching {
+            val ctx = getKoin().getOrNull<Context>() ?: return@runCatching
+            val cm = ctx.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return@runCatching
+            val link = wifiNet?.let { cm.getLinkProperties(it) } ?: return@runCatching
+            val v4 =
+                link.linkAddresses
+                    .mapNotNull { it.address as? Inet4Address }
+                    .firstOrNull { !it.isLoopbackAddress && !it.isLinkLocalAddress }
+            if (v4 != null) return v4.hostAddress
+        }
+        runCatching {
+            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching
+            while (interfaces.hasMoreElements()) {
+                val iface = interfaces.nextElement()
+                if (!iface.isUp || iface.isLoopback) continue
+                val name = iface.name.orEmpty().lowercase()
+                if (name.startsWith("rmnet") || name.startsWith("ccmni") || name.startsWith("tun")) continue
+                val v4 =
+                    iface.interfaceAddresses
+                        .mapNotNull { it.address as? Inet4Address }
+                        .firstOrNull { !it.isLoopbackAddress && !it.isLinkLocalAddress }
+                if (v4 != null) return v4.hostAddress
+            }
+        }
+        return null
+    }
+
+    private fun broadcastAddresses(wifiNet: Network?): List<InetAddress> {
         val result = LinkedHashSet<InetAddress>()
+        activeWifiIpv4Address(wifiNet)?.let { ip ->
+            val parts = ip.split('.')
+            if (parts.size == 4) {
+                runCatching { result.add(InetAddress.getByName("${parts[0]}.${parts[1]}.${parts[2]}.255")) }
+            }
+        }
         runCatching {
             val interfaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching
             while (interfaces.hasMoreElements()) {
@@ -404,23 +470,6 @@ actual class PlaybackHandoffTransport actual constructor() {
                         ifAddr.broadcast?.let { result.add(it) }
                     }
                 }
-            }
-        }
-        runCatching {
-            val ctx = getKoin().getOrNull<Context>()
-            val wifi = ctx?.applicationContext?.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-            @Suppress("DEPRECATION")
-            val dhcp = wifi?.dhcpInfo
-            if (dhcp != null && dhcp.ipAddress != 0 && dhcp.netmask != 0) {
-                val broadcast = (dhcp.ipAddress and dhcp.netmask) or dhcp.netmask.inv()
-                val quads =
-                    byteArrayOf(
-                        (broadcast and 0xFF).toByte(),
-                        ((broadcast shr 8) and 0xFF).toByte(),
-                        ((broadcast shr 16) and 0xFF).toByte(),
-                        ((broadcast shr 24) and 0xFF).toByte(),
-                    )
-                result.add(InetAddress.getByAddress(quads))
             }
         }
         runCatching { result.add(InetAddress.getByName("255.255.255.255")) }

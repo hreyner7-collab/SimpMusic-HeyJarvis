@@ -150,6 +150,23 @@ object PlaybackHandoffWire {
 
     fun decodeSnapshot(raw: String): HandoffPlaybackSnapshot? =
         runCatching { json.decodeFromString<HandoffPlaybackSnapshot>(raw) }.getOrNull()
+
+    /**
+     * Generates all 253 peer IPv4 host strings on the same /24 LAN subnet as [localIpv4]
+     * (excluding [localIpv4] itself) for unicast UDP discovery when routers drop L2 broadcasts.
+     */
+    fun buildSubnetSweepHosts(localIpv4: String): List<String> {
+        val parts = localIpv4.trim().split('.')
+        if (parts.size != 4) return emptyList()
+        val octets = parts.map { it.toIntOrNull() ?: return emptyList() }
+        if (octets.any { it !in 0..255 }) return emptyList()
+        if (octets[0] == 127 || (octets[0] == 169 && octets[1] == 254)) return emptyList()
+        val prefix = "${octets[0]}.${octets[1]}.${octets[2]}"
+        val selfHost = octets[3]
+        return (1..254).mapNotNull { host ->
+            if (host == selfHost) null else "$prefix.$host"
+        }
+    }
 }
 
 object PlaybackHandoffSettings {
