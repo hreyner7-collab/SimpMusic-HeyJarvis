@@ -1,5 +1,6 @@
 package com.maxrave.simpmusic.notch
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,6 +14,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
@@ -25,14 +27,78 @@ import androidx.compose.ui.window.WindowState
 import com.maxrave.domain.manager.DataStoreManager
 import com.maxrave.domain.mediaservice.handler.MediaPlayerHandler
 import com.maxrave.simpmusic.ui.component.MacWindowDrag
+import com.maxrave.simpmusic.utils.isWindowsHost
 import com.maxrave.simpmusic.viewModel.SharedViewModel
 import com.maxrave.simpmusic.viewModel.UIEvent
+import com.sun.jna.Library
+import com.sun.jna.Native
+import com.sun.jna.Pointer
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 import java.awt.Cursor
+import java.awt.EventQueue
+import java.awt.GraphicsEnvironment
 import java.awt.MouseInfo
 import java.awt.Toolkit
 import java.util.prefs.Preferences
+
+/**
+ * Win32 DWM chroma-key transparency for the floating Notch window on Windows.
+ *
+ * Skiko's hardware OpenGL / Direct3D surfaces on Windows do not reliably composite per-pixel alpha
+ * over the desktop when `compose.swing.render.on.graphics` is off (which is required for fast main
+ * window rendering), leaving a solid black rectangle around the pill. Painting the Notch root with
+ * an unused near-black sentinel (`#010203`) and applying `WS_EX_LAYERED` + `LWA_COLORKEY` lets DWM
+ * punch out the background cleanly and click-through on every Windows GPU/driver/renderer.
+ */
+private object WindowsNotchTransparency {
+    // Sentinel RGB(1, 2, 3) -> Win32 COLORREF 0x00BBGGRR = 0x00030201
+    val CHROMA_KEY_COMPOSE_COLOR = Color(0xFF010203)
+    private const val CHROMA_KEY_COLORREF = 0x00030201
+    private const val GWL_EXSTYLE = -20
+    private const val WS_EX_LAYERED = 0x00080000
+    private const val WS_EX_TOOLWINDOW = 0x00000080
+    private const val LWA_COLORKEY = 0x00000001
+
+    private interface User32 : Library {
+        fun GetWindowLongW(
+            hWnd: Pointer,
+            nIndex: Int,
+        ): Int
+
+        fun SetWindowLongW(
+            hWnd: Pointer,
+            nIndex: Int,
+            dwNewLong: Int,
+        ): Int
+
+        fun SetLayeredWindowAttributes(
+            hWnd: Pointer,
+            crKey: Int,
+            bAlpha: Byte,
+            dwFlags: Int,
+        ): Boolean
+    }
+
+    private val user32: User32? by lazy {
+        if (!isWindowsHost()) null else runCatching { Native.load("user32", User32::class.java) }.getOrNull()
+    }
+
+    fun apply(window: java.awt.Window) {
+        val u32 = user32 ?: return
+        EventQueue.invokeLater {
+            runCatching {
+                val hwnd = Native.getWindowPointer(window) ?: return@runCatching
+                val exStyle = u32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+                val nextStyle = exStyle or WS_EX_LAYERED or WS_EX_TOOLWINDOW
+                if (nextStyle != exStyle) {
+                    u32.SetWindowLongW(hwnd, GWL_EXSTYLE, nextStyle)
+                }
+                u32.SetLayeredWindowAttributes(hwnd, CHROMA_KEY_COLORREF, 0, LWA_COLORKEY)
+            }
+        }
+    }
+}
 
 /**
  * Draggable floating Nooki Now Notch window for Windows / macOS / Linux desktop,
@@ -65,8 +131,19 @@ fun DesktopNowNotchWindow(
     val windowWidthDp = if (expanded && state.hasTrack) 372f else 330f
     val windowHeightDp = if (expanded && state.hasTrack) 316f else 108f
 
+    val isWindows = remember { isWindowsHost() }
     val screenWidthDp = remember {
-        runCatching { Toolkit.getDefaultToolkit().screenSize.width.toFloat() }.getOrDefault(1440f)
+        runCatching {
+            GraphicsEnvironment
+                .getLocalGraphicsEnvironment()
+                .defaultScreenDevice
+                .defaultConfiguration
+                .bounds
+                .width
+                .toFloat()
+        }.getOrElse {
+            runCatching { Toolkit.getDefaultToolkit().screenSize.width.toFloat() }.getOrDefault(1440f)
+        }
     }
 
     val windowState =
@@ -121,21 +198,26 @@ fun DesktopNowNotchWindow(
         title = "SimpMusic Now Notch",
         alwaysOnTop = true,
         undecorated = true,
-        transparent = true,
+        // On Windows, hardware OpenGL/D3D surfaces fail per-pixel alpha transparency and show a
+        // solid black box; use an opaque undecorated surface with Win32 WS_EX_LAYERED chroma-key
+        // transparency so it works identically on every Windows GPU, driver, and Skiko renderer.
+        transparent = !isWindows,
         resizable = false,
         focusable = false,
         state = windowState,
     ) {
+        if (isWindows) {
+            LaunchedEffect(window, windowWidthDp, windowHeightDp, expanded, state.hasTrack) {
+                WindowsNotchTransparency.apply(window)
+            }
+        }
         var dragOffsetX by remember { mutableStateOf(0) }
         var dragOffsetY by remember { mutableStateOf(0) }
 
         fun persistWindowLocation() {
-            val transform = window.graphicsConfiguration?.defaultTransform
-            val scaleX = transform?.scaleX ?: 1.0
-            val scaleY = transform?.scaleY ?: 1.0
             val pos = windowState.position as? WindowPosition.Absolute
-            val leftDp = pos?.x?.value ?: (window.x / scaleX).toFloat()
-            val topDp = pos?.y?.value ?: (window.y / scaleY).toFloat()
+            val leftDp = pos?.x?.value ?: window.x.toFloat()
+            val topDp = pos?.y?.value ?: window.y.toFloat()
             val centerDp = leftDp + (windowWidthDp / 2f)
             customCenterXDp = centerDp
             customYDp = topDp
@@ -148,6 +230,7 @@ fun DesktopNowNotchWindow(
             modifier =
                 Modifier
                     .fillMaxSize()
+                    .background(if (isWindows) WindowsNotchTransparency.CHROMA_KEY_COMPOSE_COLOR else Color.Transparent)
                     .pointerHoverIcon(PointerIcon(Cursor(Cursor.MOVE_CURSOR)))
                     .pointerInput(window) {
                         var nativeDrag = false
