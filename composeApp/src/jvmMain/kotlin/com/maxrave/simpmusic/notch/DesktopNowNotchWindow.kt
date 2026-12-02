@@ -43,22 +43,34 @@ import java.awt.Toolkit
 import java.util.prefs.Preferences
 
 /**
- * Win32 DWM chroma-key transparency for the floating Notch window on Windows.
- *
- * Skiko's hardware OpenGL / Direct3D surfaces on Windows do not reliably composite per-pixel alpha
- * over the desktop when `compose.swing.render.on.graphics` is off (which is required for fast main
- * window rendering), leaving a solid black rectangle around the pill. Painting the Notch root with
- * an unused near-black sentinel (`#010203`) and applying `WS_EX_LAYERED` + `LWA_COLORKEY` lets DWM
- * punch out the background cleanly and click-through on every Windows GPU/driver/renderer.
+ * Computes Win32 `CreateRoundRectRgn(x1, y1, x2, y2, w, h)` parameters from a [NotchRegionRect],
+ * clamping coordinates to non-negative pixels and the ellipse diameter to the smaller dimension.
  */
-private object WindowsNotchTransparency {
-    // Sentinel RGB(1, 2, 3) -> Win32 COLORREF 0x00BBGGRR = 0x00030201
-    val CHROMA_KEY_COMPOSE_COLOR = Color(0xFF010203)
-    private const val CHROMA_KEY_COLORREF = 0x00030201
+internal fun NotchRegionRect.toRoundRectRgnParams(): IntArray? {
+    if (!isValid) return null
+    val x1 = leftPx.coerceAtLeast(0)
+    val y1 = topPx.coerceAtLeast(0)
+    val x2 = rightPx.coerceAtLeast(x1 + 1)
+    val y2 = bottomPx.coerceAtLeast(y1 + 1)
+    val maxDiameter = minOf(x2 - x1, y2 - y1)
+    val diameter = (cornerRadiusPx.coerceAtLeast(0) * 2).coerceAtMost(maxDiameter)
+    return intArrayOf(x1, y1, x2, y2, diameter, diameter)
+}
+
+/**
+ * Win32 DWM window-region clipper for the floating Notch window on Windows.
+ *
+ * Hardware OpenGL (`WGL`) swapchains on Windows bypass both AWT per-pixel alpha and GDI
+ * `WS_EX_LAYERED` / `LWA_COLORKEY`, leaving a solid black rectangle behind the rounded pills.
+ * Clipping the top-level HWND directly with `SetWindowRgn(CreateRoundRectRgn + CombineRgn)`
+ * trims the compositor geometry itself, making everything outside the pills 100% transparent
+ * and click-through across OpenGL, Direct3D, and Software on every Windows GPU and DPI scale.
+ */
+private object WindowsNotchRegionClipper {
     private const val GWL_EXSTYLE = -20
-    private const val WS_EX_LAYERED = 0x00080000
     private const val WS_EX_TOOLWINDOW = 0x00000080
-    private const val LWA_COLORKEY = 0x00000001
+    private const val WS_EX_LAYERED = 0x00080000
+    private const val RGN_OR = 2
 
     private interface User32 : Library {
         fun GetWindowLongW(
@@ -72,30 +84,105 @@ private object WindowsNotchTransparency {
             dwNewLong: Int,
         ): Int
 
-        fun SetLayeredWindowAttributes(
+        fun SetWindowRgn(
             hWnd: Pointer,
-            crKey: Int,
-            bAlpha: Byte,
-            dwFlags: Int,
-        ): Boolean
+            hRgn: Pointer?,
+            bRedraw: Boolean,
+        ): Int
+    }
+
+    private interface Gdi32 : Library {
+        fun CreateRoundRectRgn(
+            x1: Int,
+            y1: Int,
+            x2: Int,
+            y2: Int,
+            w: Int,
+            h: Int,
+        ): Pointer?
+
+        fun CreateRectRgn(
+            x1: Int,
+            y1: Int,
+            x2: Int,
+            y2: Int,
+        ): Pointer?
+
+        fun CombineRgn(
+            hrgnDst: Pointer,
+            hrgnSrc1: Pointer,
+            hrgnSrc2: Pointer,
+            iMode: Int,
+        ): Int
+
+        fun DeleteObject(ho: Pointer): Boolean
     }
 
     private val user32: User32? by lazy {
         if (!isWindowsHost()) null else runCatching { Native.load("user32", User32::class.java) }.getOrNull()
     }
 
-    fun apply(window: java.awt.Window) {
+    private val gdi32: Gdi32? by lazy {
+        if (!isWindowsHost()) null else runCatching { Native.load("gdi32", Gdi32::class.java) }.getOrNull()
+    }
+
+    fun applyToolWindowStyle(window: java.awt.Window) {
         val u32 = user32 ?: return
-        EventQueue.invokeLater {
+        val task = {
             runCatching {
                 val hwnd = Native.getWindowPointer(window) ?: return@runCatching
                 val exStyle = u32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-                val nextStyle = exStyle or WS_EX_LAYERED or WS_EX_TOOLWINDOW
+                val nextStyle = (exStyle or WS_EX_TOOLWINDOW) and WS_EX_LAYERED.inv()
                 if (nextStyle != exStyle) {
                     u32.SetWindowLongW(hwnd, GWL_EXSTYLE, nextStyle)
                 }
-                u32.SetLayeredWindowAttributes(hwnd, CHROMA_KEY_COLORREF, 0, LWA_COLORKEY)
             }
+        }
+        if (EventQueue.isDispatchThread()) task() else EventQueue.invokeLater { task() }
+    }
+
+    fun applyRegion(
+        window: java.awt.Window,
+        pill: NotchRegionRect?,
+        subBar: NotchRegionRect?,
+    ) {
+        val u32 = user32 ?: return
+        val g32 = gdi32 ?: return
+        val p1 = pill?.toRoundRectRgnParams() ?: return
+        val p2 = subBar?.toRoundRectRgnParams()
+
+        fun applyOnEdt() {
+            runCatching {
+                val hwnd = Native.getWindowPointer(window) ?: return@runCatching
+                val rgn1 = g32.CreateRoundRectRgn(p1[0], p1[1], p1[2], p1[3], p1[4], p1[5]) ?: return@runCatching
+                val finalRgn =
+                    if (p2 != null) {
+                        val rgn2 = g32.CreateRoundRectRgn(p2[0], p2[1], p2[2], p2[3], p2[4], p2[5])
+                        val combined = g32.CreateRectRgn(0, 0, 0, 0)
+                        if (rgn2 != null && combined != null) {
+                            g32.CombineRgn(combined, rgn1, rgn2, RGN_OR)
+                            g32.DeleteObject(rgn1)
+                            g32.DeleteObject(rgn2)
+                            combined
+                        } else {
+                            if (rgn2 != null) g32.DeleteObject(rgn2)
+                            if (combined != null) g32.DeleteObject(combined)
+                            rgn1
+                        }
+                    } else {
+                        rgn1
+                    }
+                // On non-zero return, Windows takes ownership of finalRgn; only delete on failure.
+                if (u32.SetWindowRgn(hwnd, finalRgn, true) == 0) {
+                    g32.DeleteObject(finalRgn)
+                }
+            }
+        }
+
+        if (EventQueue.isDispatchThread() && window.isDisplayable) {
+            applyOnEdt()
+        } else {
+            EventQueue.invokeLater { applyOnEdt() }
         }
     }
 }
@@ -198,17 +285,20 @@ fun DesktopNowNotchWindow(
         title = "SimpMusic Now Notch",
         alwaysOnTop = true,
         undecorated = true,
-        // On Windows, hardware OpenGL/D3D surfaces fail per-pixel alpha transparency and show a
-        // solid black box; use an opaque undecorated surface with Win32 WS_EX_LAYERED chroma-key
-        // transparency so it works identically on every Windows GPU, driver, and Skiko renderer.
+        // On Windows, hardware OpenGL/D3D surfaces fail per-pixel alpha and ignore LWA_COLORKEY,
+        // leaving a black box; use an opaque undecorated surface clipped by Win32 SetWindowRgn so
+        // everything outside the rounded pills is 100% transparent and click-through on every GPU.
         transparent = !isWindows,
         resizable = false,
         focusable = false,
         state = windowState,
     ) {
+        var lastAppliedRegion by remember(window) {
+            mutableStateOf<Pair<NotchRegionRect?, NotchRegionRect?>>(null to null)
+        }
         if (isWindows) {
-            LaunchedEffect(window, windowWidthDp, windowHeightDp, expanded, state.hasTrack) {
-                WindowsNotchTransparency.apply(window)
+            LaunchedEffect(window) {
+                WindowsNotchRegionClipper.applyToolWindowStyle(window)
             }
         }
         var dragOffsetX by remember { mutableStateOf(0) }
@@ -230,7 +320,7 @@ fun DesktopNowNotchWindow(
             modifier =
                 Modifier
                     .fillMaxSize()
-                    .background(if (isWindows) WindowsNotchTransparency.CHROMA_KEY_COMPOSE_COLOR else Color.Transparent)
+                    .background(if (isWindows) Color.Black else Color.Transparent)
                     .pointerHoverIcon(PointerIcon(Cursor(Cursor.MOVE_CURSOR)))
                     .pointerInput(window) {
                         var nativeDrag = false
@@ -278,6 +368,15 @@ fun DesktopNowNotchWindow(
                 onHide = {
                     scope.launch {
                         dataStoreManager.updateNowNotchSettings { it.copy(enabled = false) }
+                    }
+                },
+                onRegionBoundsChanged = { pill, subBar ->
+                    if (isWindows) {
+                        val next = pill to subBar
+                        if (next != lastAppliedRegion) {
+                            lastAppliedRegion = next
+                            WindowsNotchRegionClipper.applyRegion(window, pill, subBar)
+                        }
                     }
                 },
             )
