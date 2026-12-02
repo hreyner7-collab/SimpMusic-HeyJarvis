@@ -118,4 +118,29 @@ class AppUpdaterSelectionTest {
         assertEquals("android-v2.6.68-heyjarvis", selectNewestAndroidTag(refs))
         assertNull(selectNewestAndroidTag(Json.parseToJsonElement("[]").jsonArray))
     }
+
+    @Test
+    fun `releases atom parser separates PC and Android tags and builds direct zero-rate-limit URLs`() {
+        val atom =
+            """
+            <feed>
+              <entry><link href="https://github.com/hreyner7-collab/SimpMusic-HeyJarvis/releases/tag/pc-v2.6.71-heyjarvis"/></entry>
+              <entry><link href="https://github.com/hreyner7-collab/SimpMusic-HeyJarvis/releases/tag/android-v2.6.70-heyjarvis"/></entry>
+              <entry><link href="https://github.com/hreyner7-collab/SimpMusic-HeyJarvis/releases/tag/android-v2.6.71-heyjarvis"/></entry>
+              <entry><link href="https://github.com/hreyner7-collab/SimpMusic-HeyJarvis/releases/tag/pc-v2.6.68-heyjarvis"/></entry>
+            </feed>
+            """.trimIndent()
+        val pcTag = selectPlatformTagFromReleasesAtom(atom, UpdatePlatform.WINDOWS)
+        val androidTag = selectPlatformTagFromReleasesAtom(atom, UpdatePlatform.ANDROID)
+        assertEquals("pc-v2.6.71-heyjarvis", pcTag)
+        assertEquals("android-v2.6.71-heyjarvis", androidTag)
+        assertEquals(
+            "https://github.com/hreyner7-collab/SimpMusic-HeyJarvis/releases/download/pc-v2.6.71-heyjarvis/SimpMusic-HeyJarvis-v2.6.71-Setup.exe",
+            buildDirectAssetForTag(pcTag!!, UpdatePlatform.WINDOWS)?.downloadUrl,
+        )
+        assertEquals(
+            "https://github.com/hreyner7-collab/SimpMusic-HeyJarvis/releases/download/android-v2.6.71-heyjarvis/SimpMusic-HeyJarvis-v2.6.71-arm64-release.apk",
+            buildDirectAssetForTag(androidTag!!, UpdatePlatform.ANDROID)?.downloadUrl,
+        )
+    }
 }

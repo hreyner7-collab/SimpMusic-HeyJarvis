@@ -34,6 +34,59 @@ const val UPDATE_REPO_ANDROID_TAGS_API =
 const val UPDATE_REPO_RELEASE_BY_TAG_API_PREFIX =
     "https://api.github.com/repos/hreyner7-collab/SimpMusic-HeyJarvis/releases/tags/"
 
+/**
+ * GitHub web Atom feed + direct release downloads have ZERO `api.github.com` 60-req/hr IP rate
+ * limit (preventing HTTP 403) and update in 0 seconds on publish for both PC and Android.
+ */
+const val UPDATE_REPO_RELEASES_ATOM =
+    "https://github.com/hreyner7-collab/SimpMusic-HeyJarvis/releases.atom"
+
+const val UPDATE_REPO_WEB_DOWNLOAD_PREFIX =
+    "https://github.com/hreyner7-collab/SimpMusic-HeyJarvis/releases/download/"
+
+internal data class ResolvedReleaseAsset(
+    val tagName: String,
+    val downloadUrl: String,
+    val assetName: String,
+)
+
+private val ATOM_TAG_LINK_REGEX = Regex("""releases/tag/([^"<\s]+)""")
+
+internal fun selectPlatformTagFromReleasesAtom(
+    atomXml: String,
+    platform: UpdatePlatform,
+): String? {
+    val prefix =
+        when (platform) {
+            UpdatePlatform.WINDOWS -> "pc-v"
+            UpdatePlatform.ANDROID -> "android-v"
+        }
+    return ATOM_TAG_LINK_REGEX
+        .findAll(atomXml)
+        .map { it.groupValues[1].trim() }
+        .filter { it.startsWith(prefix, ignoreCase = true) }
+        .distinct()
+        .maxWithOrNull { a, b -> compareVersions(releaseVersionOf(a), releaseVersionOf(b)) }
+}
+
+internal fun buildDirectAssetForTag(
+    tagName: String,
+    platform: UpdatePlatform,
+): ResolvedReleaseAsset? {
+    val ver = releaseVersionOf(tagName)
+    if (ver.isBlank()) return null
+    val assetName =
+        when (platform) {
+            UpdatePlatform.WINDOWS -> "SimpMusic-HeyJarvis-v$ver-Setup.exe"
+            UpdatePlatform.ANDROID -> "SimpMusic-HeyJarvis-v$ver-arm64-release.apk"
+        }
+    return ResolvedReleaseAsset(
+        tagName = tagName,
+        downloadUrl = "$UPDATE_REPO_WEB_DOWNLOAD_PREFIX$tagName/$assetName",
+        assetName = assetName,
+    )
+}
+
 internal fun selectNewestAndroidTag(refs: JsonArray): String? =
     refs
         .mapNotNull { (it as? JsonObject)?.get("ref")?.jsonPrimitive?.contentOrNull }

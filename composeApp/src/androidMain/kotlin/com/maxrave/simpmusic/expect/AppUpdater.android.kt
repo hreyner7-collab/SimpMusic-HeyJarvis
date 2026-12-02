@@ -46,25 +46,39 @@ actual object AppUpdater {
             try {
                 val context = getKoin().get<Context>()
                 _state.value = AppUpdateState.Checking
-                val root =
-                    fetchBestAndroidRelease()
-                        ?: throw IllegalStateException("No Android release with an APK was found")
-                val latestTag = root["tag_name"]?.jsonPrimitive?.contentOrNull ?: tagName ?: "latest"
+                val direct =
+                    runCatching {
+                        val tag = selectPlatformTagFromReleasesAtom(fetchText(UPDATE_REPO_RELEASES_ATOM), UpdatePlatform.ANDROID)
+                        tag?.let { buildDirectAssetForTag(it, UpdatePlatform.ANDROID) }
+                    }.getOrNull()
+
+                val latestTag: String
+                val downloadUrl: String
+                if (direct != null) {
+                    latestTag = direct.tagName
+                    downloadUrl = direct.downloadUrl
+                } else {
+                    val root =
+                        fetchBestAndroidRelease()
+                            ?: throw IllegalStateException("No Android release with an APK was found")
+                    latestTag = root["tag_name"]?.jsonPrimitive?.contentOrNull ?: tagName ?: "latest"
+                    val assets = root["assets"]?.jsonArray ?: emptyList()
+
+                    val apkAsset = assets
+                        .map { it.jsonObject }
+                        .firstOrNull { asset ->
+                            asset["name"]?.jsonPrimitive?.contentOrNull.orEmpty().endsWith(".apk", ignoreCase = true)
+                        }
+                        ?: throw IllegalStateException("No Android APK found in release $latestTag")
+
+                    downloadUrl = apkAsset["browser_download_url"]?.jsonPrimitive?.contentOrNull
+                        ?: throw IllegalStateException("Missing APK download URL in release $latestTag")
+                }
+
                 if (latestTag != "latest" && !VersionManager.isBehind(latestTag)) {
                     _state.value = AppUpdateState.UpToDate(latestTag)
                     return@launch
                 }
-                val assets = root["assets"]?.jsonArray ?: emptyList()
-
-                val apkAsset = assets
-                    .map { it.jsonObject }
-                    .firstOrNull { asset ->
-                        asset["name"]?.jsonPrimitive?.contentOrNull.orEmpty().endsWith(".apk", ignoreCase = true)
-                    }
-                    ?: throw IllegalStateException("No Android APK found in release $latestTag")
-
-                val downloadUrl = apkAsset["browser_download_url"]?.jsonPrimitive?.contentOrNull
-                    ?: throw IllegalStateException("Missing APK download URL in release $latestTag")
 
                 val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
                 val apkFile = File(updatesDir, "SimpMusic-HeyJarvis-update.apk")
@@ -98,7 +112,15 @@ actual object AppUpdater {
     actual suspend fun latestRelease(): UpdateData? =
         withContext(Dispatchers.IO) {
             runCatching {
-                fetchBestAndroidRelease()?.toUpdateData()
+                val atomTag =
+                    runCatching {
+                        selectPlatformTagFromReleasesAtom(fetchText(UPDATE_REPO_RELEASES_ATOM), UpdatePlatform.ANDROID)
+                    }.getOrNull()
+                if (atomTag != null) {
+                    UpdateData(tagName = atomTag, releaseTime = "", body = "")
+                } else {
+                    fetchBestAndroidRelease()?.toUpdateData()
+                }
             }.getOrNull()
         }
 
@@ -128,7 +150,9 @@ actual object AppUpdater {
                 connectTimeout = 20_000
                 readTimeout = 60_000
                 setRequestProperty("User-Agent", "SimpMusic-HeyJarvis-Updater")
-                setRequestProperty("Accept", "application/vnd.github+json")
+                if (current.contains("api.github.com")) {
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                }
             }
             val code = conn.responseCode
             if (code in 300..399) {

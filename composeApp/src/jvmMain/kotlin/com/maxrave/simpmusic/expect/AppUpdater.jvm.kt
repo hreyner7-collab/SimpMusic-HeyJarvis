@@ -43,41 +43,57 @@ actual object AppUpdater {
         activeJob = scope.launch {
             try {
                 _state.value = AppUpdateState.Checking
-                val root =
-                    fetchBestWindowsRelease()
-                        ?: throw IllegalStateException("No Windows release was found")
-                val latestTag = root["tag_name"]?.jsonPrimitive?.contentOrNull ?: tagName ?: "latest"
+                val direct =
+                    runCatching {
+                        val tag = selectPlatformTagFromReleasesAtom(fetchText(UPDATE_REPO_RELEASES_ATOM), UpdatePlatform.WINDOWS)
+                        tag?.let { buildDirectAssetForTag(it, UpdatePlatform.WINDOWS) }
+                    }.getOrNull()
+
+                val latestTag: String
+                val assetName: String
+                val downloadUrl: String
+                if (direct != null) {
+                    latestTag = direct.tagName
+                    assetName = direct.assetName
+                    downloadUrl = direct.downloadUrl
+                } else {
+                    val root =
+                        fetchBestWindowsRelease()
+                            ?: throw IllegalStateException("No Windows release was found")
+                    latestTag = root["tag_name"]?.jsonPrimitive?.contentOrNull ?: tagName ?: "latest"
+                    val assets = root["assets"]?.jsonArray ?: emptyList()
+
+                    val exeAsset = assets
+                        .map { it.jsonObject }
+                        .firstOrNull { asset ->
+                            val name = asset["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                            name.endsWith(".exe", ignoreCase = true)
+                        }
+
+                    val targetAsset = exeAsset
+                        ?: assets
+                            .map { it.jsonObject }
+                            .firstOrNull { asset ->
+                                val name = asset["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                                name.endsWith(".zip", ignoreCase = true) && name.contains("Windows", ignoreCase = true)
+                            }
+                        ?: assets
+                            .map { it.jsonObject }
+                            .firstOrNull { asset ->
+                                asset["name"]?.jsonPrimitive?.contentOrNull.orEmpty().endsWith(".zip", ignoreCase = true)
+                            }
+                        ?: throw IllegalStateException("No Windows .exe installer found in release $latestTag")
+
+                    assetName = targetAsset["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    downloadUrl = targetAsset["browser_download_url"]?.jsonPrimitive?.contentOrNull
+                        ?: throw IllegalStateException("Missing download URL in release $latestTag")
+                }
+
                 if (latestTag != "latest" && !VersionManager.isBehind(latestTag)) {
                     _state.value = AppUpdateState.UpToDate(latestTag)
                     return@launch
                 }
-                val assets = root["assets"]?.jsonArray ?: emptyList()
-
-                val exeAsset = assets
-                    .map { it.jsonObject }
-                    .firstOrNull { asset ->
-                        val name = asset["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                        name.endsWith(".exe", ignoreCase = true)
-                    }
-
-                val targetAsset = exeAsset
-                    ?: assets
-                        .map { it.jsonObject }
-                        .firstOrNull { asset ->
-                            val name = asset["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                            name.endsWith(".zip", ignoreCase = true) && name.contains("Windows", ignoreCase = true)
-                        }
-                    ?: assets
-                        .map { it.jsonObject }
-                        .firstOrNull { asset ->
-                            asset["name"]?.jsonPrimitive?.contentOrNull.orEmpty().endsWith(".zip", ignoreCase = true)
-                        }
-                    ?: throw IllegalStateException("No Windows .exe installer found in release $latestTag")
-
-                val assetName = targetAsset["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 val isExeInstaller = assetName.endsWith(".exe", ignoreCase = true)
-                val downloadUrl = targetAsset["browser_download_url"]?.jsonPrimitive?.contentOrNull
-                    ?: throw IllegalStateException("Missing download URL in release $latestTag")
 
                 val localAppData = System.getenv("LOCALAPPDATA")
                     ?: File(System.getProperty("user.home"), "AppData\\Local").absolutePath
@@ -202,7 +218,15 @@ actual object AppUpdater {
     actual suspend fun latestRelease(): UpdateData? =
         withContext(Dispatchers.IO) {
             runCatching {
-                fetchBestWindowsRelease()?.toUpdateData()
+                val atomTag =
+                    runCatching {
+                        selectPlatformTagFromReleasesAtom(fetchText(UPDATE_REPO_RELEASES_ATOM), UpdatePlatform.WINDOWS)
+                    }.getOrNull()
+                if (atomTag != null) {
+                    UpdateData(tagName = atomTag, releaseTime = "", body = "")
+                } else {
+                    fetchBestWindowsRelease()?.toUpdateData()
+                }
             }.getOrNull()
         }
 
@@ -244,7 +268,9 @@ actual object AppUpdater {
                 connectTimeout = 20_000
                 readTimeout = 60_000
                 setRequestProperty("User-Agent", "SimpMusic-HeyJarvis-Updater")
-                setRequestProperty("Accept", "application/vnd.github+json")
+                if (current.contains("api.github.com")) {
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                }
             }
             val code = conn.responseCode
             if (code in 300..399) {
