@@ -52,7 +52,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -80,9 +79,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -114,29 +110,10 @@ import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.ceil
 import kotlin.math.cos
-import kotlin.math.floor
 import kotlin.math.max
-import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlin.math.sin
-
-/**
- * Window-relative pixel bounds and corner radius of a visible Notch pill,
- * used on Windows to clip the floating HWND via Win32 `SetWindowRgn`.
- */
-data class NotchRegionRect(
-    val leftPx: Int,
-    val topPx: Int,
-    val rightPx: Int,
-    val bottomPx: Int,
-    val cornerRadiusPx: Int,
-) {
-    val widthPx: Int get() = (rightPx - leftPx).coerceAtLeast(0)
-    val heightPx: Int get() = (bottomPx - topPx).coerceAtLeast(0)
-    val isValid: Boolean get() = widthPx > 0 && heightPx > 0
-}
 
 /**
  * Shared 1-to-1 clone of Nooki's Dynamic Island / Now Notch pill & Expanded Music Card.
@@ -155,7 +132,6 @@ fun NookiNotchIsland(
     onSeekMs: (Long) -> Unit,
     onOpenApp: () -> Unit,
     onHide: (() -> Unit)? = null,
-    onRegionBoundsChanged: (pill: NotchRegionRect?, subBar: NotchRegionRect?) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     if (!state.settings.enabled) return
@@ -223,45 +199,18 @@ fun NookiNotchIsland(
         label = "notchSecondary",
     )
     val shape = RoundedCornerShape(animatedCorner)
-    val density = LocalDensity.current
-    val latestRegionCallback by rememberUpdatedState(onRegionBoundsChanged)
-    var pillRegion by remember { mutableStateOf<NotchRegionRect?>(null) }
-    var subBarRegion by remember { mutableStateOf<NotchRegionRect?>(null) }
-    fun publishRegions(
-        nextPill: NotchRegionRect? = pillRegion,
-        nextSubBar: NotchRegionRect? = subBarRegion,
-    ) {
-        if (nextPill != pillRegion || nextSubBar != subBarRegion) {
-            pillRegion = nextPill
-            subBarRegion = nextSubBar
-            latestRegionCallback(nextPill, nextSubBar)
-        }
-    }
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier,
     ) {
         val showWaves = state.settings.showSideWaves && state.hasTrack && !expanded && state.isPlaying
-        val pillCornerPx = with(density) { animatedCorner.toPx() }.roundToInt()
         Box(
             modifier =
                 Modifier
                     .nookiSideWaves(visible = showWaves, color = primaryColor)
                     .width(animatedWidth)
                     .height(animatedHeight)
-                    .onGloballyPositioned { coords ->
-                        val b = coords.boundsInWindow()
-                        val rect =
-                            NotchRegionRect(
-                                leftPx = floor(b.left).toInt().coerceAtLeast(0),
-                                topPx = floor(b.top).toInt().coerceAtLeast(0),
-                                rightPx = ceil(b.right).toInt(),
-                                bottomPx = ceil(b.bottom).toInt(),
-                                cornerRadiusPx = pillCornerPx,
-                            )
-                        if (rect.isValid) publishRegions(nextPill = rect)
-                    }
                     .clip(shape)
                     .background(Color.Black)
                     .nookiSpecularOutline(
@@ -346,7 +295,6 @@ fun NookiNotchIsland(
                     isPopup = isPopup,
                     maxWidth = if (state.settings.compactSize) 248.dp else 306.dp,
                     onClick = { onExpandedChange(true) },
-                    onBoundsChanged = { rect -> publishRegions(nextSubBar = rect) },
                 )
             }
         }
@@ -439,12 +387,7 @@ private fun NookiCollapsedLyricsBar(
     isPopup: Boolean,
     maxWidth: Dp,
     onClick: () -> Unit,
-    onBoundsChanged: (NotchRegionRect?) -> Unit = {},
 ) {
-    val latestOnBoundsChanged by rememberUpdatedState(onBoundsChanged)
-    DisposableEffect(Unit) {
-        onDispose { latestOnBoundsChanged(null) }
-    }
     val barProgress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         barProgress.animateTo(
@@ -453,24 +396,11 @@ private fun NookiCollapsedLyricsBar(
         )
     }
     val shape = RoundedCornerShape(16.dp)
-    val cornerPx = with(LocalDensity.current) { 16.dp.toPx() }.roundToInt()
     Box(
         modifier =
             Modifier
                 .padding(top = 5.dp)
                 .widthIn(min = 120.dp, max = maxWidth)
-                .onGloballyPositioned { coords ->
-                    val b = coords.boundsInWindow()
-                    val rect =
-                        NotchRegionRect(
-                            leftPx = floor(b.left).toInt().coerceAtLeast(0),
-                            topPx = floor(b.top).toInt().coerceAtLeast(0),
-                            rightPx = ceil(b.right).toInt(),
-                            bottomPx = ceil(b.bottom).toInt(),
-                            cornerRadiusPx = cornerPx,
-                        )
-                    if (rect.isValid) latestOnBoundsChanged(rect)
-                }
                 .graphicsLayer {
                     transformOrigin = TransformOrigin(0.5f, 0f)
                     val p = barProgress.value.coerceIn(0f, 1.15f)
