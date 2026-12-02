@@ -95,4 +95,12 @@ class AppUpdaterSelectionTest {
         assertTrue(isNewerRelease(current = "2.2.0", tag = "v2.3.0"))
         assertFalse(isNewerRelease(current = "2.3.0", tag = "v2.3.0"))
     }
+
+    @Test
+    fun `single latest endpoint release is accepted for Windows exe and rejected for Android apk`() {
+        val pcLatest = list(release("pc-v2.6.67-heyjarvis", "SimpMusic-HeyJarvis-v2.6.67-Setup.exe"))
+        val androidLatest = list(release("android-v2.6.67-heyjarvis", "SimpMusic-HeyJarvis-v2.6.67-arm64-release.apk"))
+        assertEquals("pc-v2.6.67-heyjarvis", pick(pcLatest, UpdatePlatform.WINDOWS))
+        assertNull(pick(androidLatest, UpdatePlatform.WINDOWS))
+    }
 }

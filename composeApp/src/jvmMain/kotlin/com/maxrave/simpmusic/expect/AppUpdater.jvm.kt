@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -41,9 +43,8 @@ actual object AppUpdater {
         activeJob = scope.launch {
             try {
                 _state.value = AppUpdateState.Checking
-                val releaseJson = fetchText(UPDATE_REPO_RELEASES_API)
                 val root =
-                    selectPlatformRelease(Json.parseToJsonElement(releaseJson).jsonArray, UpdatePlatform.WINDOWS)
+                    fetchBestWindowsRelease()
                         ?: throw IllegalStateException("No Windows release was found")
                 val latestTag = root["tag_name"]?.jsonPrimitive?.contentOrNull ?: tagName ?: "latest"
                 if (latestTag != "latest" && !VersionManager.isBehind(latestTag)) {
@@ -201,10 +202,25 @@ actual object AppUpdater {
     actual suspend fun latestRelease(): UpdateData? =
         withContext(Dispatchers.IO) {
             runCatching {
-                selectPlatformRelease(Json.parseToJsonElement(fetchText(UPDATE_REPO_RELEASES_API)).jsonArray, UpdatePlatform.WINDOWS)
-                    ?.toUpdateData()
+                fetchBestWindowsRelease()?.toUpdateData()
             }.getOrNull()
         }
+
+    /**
+     * Checks `/releases/latest` first (0-second GitHub propagation) and validates it as a Windows
+     * release via [selectPlatformRelease]; falls back to `/releases?per_page=30` if `latest` is
+     * unavailable or belongs to another platform.
+     */
+    private fun fetchBestWindowsRelease(): JsonObject? {
+        val latest =
+            runCatching {
+                val obj = Json.parseToJsonElement(fetchText(UPDATE_REPO_LATEST_API)).jsonObject
+                selectPlatformRelease(JsonArray(listOf(obj)), UpdatePlatform.WINDOWS)
+            }.getOrNull()
+        if (latest != null) return latest
+        val releaseJson = fetchText(UPDATE_REPO_RELEASES_API)
+        return selectPlatformRelease(Json.parseToJsonElement(releaseJson).jsonArray, UpdatePlatform.WINDOWS)
+    }
 
     private fun resolveInstallDir(localAppData: String): File {
         val appPath = System.getProperty("jpackage.app-path")
