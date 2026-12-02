@@ -175,6 +175,10 @@ fun PlaybackHandoffSettings() {
     val enabled by dataStore.playbackHandoffEnabledFlow().collectAsState(initial = true)
     val peers by handoffManager.peers.collectAsStateWithLifecycle()
 
+    LaunchedEffect(enabled) {
+        if (enabled) handoffManager.refreshPeers()
+    }
+
     SettingItem(
         title = "Phone ↔ PC Playback Handoff",
         subtitle =

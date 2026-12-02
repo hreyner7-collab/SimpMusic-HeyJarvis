@@ -26,6 +26,8 @@ actual class PlaybackHandoffTransport actual constructor() {
     private val running = AtomicBoolean(false)
     private var serverSocket: ServerSocket? = null
     private var udpSocket: DatagramSocket? = null
+    @Volatile
+    private var peerCallback: ((HandoffPeer) -> Unit)? = null
 
     actual fun defaultDeviceName(): String {
         val host = runCatching { InetAddress.getLocalHost().hostName }.getOrNull()?.takeIf { it.isNotBlank() }
@@ -59,6 +61,7 @@ actual class PlaybackHandoffTransport actual constructor() {
                 ServerSocket(0)
             }
         serverSocket = server
+        peerCallback = onPeerDiscovered
         running.set(true)
 
         thread(name = "SimpMusic-Handoff-HTTP", isDaemon = true) {
@@ -125,11 +128,52 @@ actual class PlaybackHandoffTransport actual constructor() {
     }
 
     actual fun broadcastDiscoverPing() {
-        val socket = udpSocket ?: return
+        if (!running.get()) return
+        val onPeer = peerCallback
         val bytes = PlaybackHandoffWire.DISCOVER_PING.toByteArray(StandardCharsets.UTF_8)
-        for (addr in broadcastAddresses()) {
+        val targets = broadcastAddresses()
+        // Send from a fresh ephemeral UDP socket (port 0) so Windows SO_REUSEADDR on port 49877
+        // never steals unicast beacon replies from peers, and collect replies directly on it.
+        thread(name = "SimpMusic-Handoff-Probe", isDaemon = true) {
             runCatching {
-                socket.send(DatagramPacket(bytes, bytes.size, addr, PlaybackHandoffWire.UDP_DISCOVERY_PORT))
+                DatagramSocket().use { probe ->
+                    probe.broadcast = true
+                    probe.soTimeout = 1_500
+                    for (addr in targets) {
+                        runCatching {
+                            probe.send(DatagramPacket(bytes, bytes.size, addr, PlaybackHandoffWire.UDP_DISCOVERY_PORT))
+                        }
+                    }
+                    val deadline = System.currentTimeMillis() + 1_800L
+                    val buf = ByteArray(4096)
+                    while (running.get() && System.currentTimeMillis() < deadline) {
+                        try {
+                            val packet = DatagramPacket(buf, buf.size)
+                            probe.receive(packet)
+                            val msg = String(packet.data, 0, packet.length, StandardCharsets.UTF_8).trim()
+                            val beacon = PlaybackHandoffWire.decodeBeacon(msg)
+                            if (beacon != null && beacon.httpPort > 0) {
+                                onPeer?.invoke(
+                                    HandoffPeer(
+                                        deviceId = beacon.deviceId,
+                                        deviceName = beacon.deviceName,
+                                        platform = beacon.platform,
+                                        host = packet.address.hostAddress ?: "",
+                                        httpPort = beacon.httpPort,
+                                        nowPlayingTitle = beacon.nowPlayingTitle,
+                                        nowPlayingArtist = beacon.nowPlayingArtist,
+                                        isPlaying = beacon.isPlaying,
+                                        activeRoomCode = beacon.activeRoomCode,
+                                        wholeHomeGroupId = beacon.wholeHomeGroupId,
+                                        speakers = beacon.speakers,
+                                    ),
+                                )
+                            }
+                        } catch (_: Exception) {
+                            break
+                        }
+                    }
+                }
             }
         }
     }
@@ -220,6 +264,7 @@ actual class PlaybackHandoffTransport actual constructor() {
 
     actual fun stopServer() {
         running.set(false)
+        peerCallback = null
         runCatching { serverSocket?.close() }
         serverSocket = null
         runCatching { udpSocket?.close() }

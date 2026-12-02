@@ -27,7 +27,8 @@ import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
 
 private const val TAG = "PlaybackHandoff"
-private const val PEER_STALE_MS = 18_000L
+private const val PEER_STALE_MS = 35_000L
+private const val PERIODIC_PING_INTERVAL_MS = 12_000L
 
 expect class PlaybackHandoffTransport() {
     fun defaultDeviceName(): String
@@ -135,6 +136,8 @@ class PlaybackHandoffManager(
 
     private var lifecycleJob: Job? = null
     private var pruneJob: Job? = null
+    @Volatile
+    private var transportStarted: Boolean = false
 
     fun start() {
         if (lifecycleJob?.isActive == true) return
@@ -273,6 +276,8 @@ class PlaybackHandoffManager(
     }
 
     private fun startTransportInternal() {
+        if (transportStarted && _boundPort.value > 0) return
+        transportStarted = true
         val port =
             runCatching {
                 transport.startServer(
@@ -312,16 +317,25 @@ class PlaybackHandoffManager(
             pruneJob?.cancel()
             pruneJob =
                 scope.launch {
+                    var elapsedSincePing = 0L
                     while (true) {
                         delay(5_000L)
+                        elapsedSincePing += 5_000L
                         pruneStalePeers()
+                        if (elapsedSincePing >= PERIODIC_PING_INTERVAL_MS) {
+                            elapsedSincePing = 0L
+                            runCatching { transport.broadcastDiscoverPing() }
+                        }
                     }
                 }
             runCatching { transport.broadcastDiscoverPing() }
+        } else {
+            transportStarted = false
         }
     }
 
     private fun stopTransportInternal() {
+        transportStarted = false
         pruneJob?.cancel()
         pruneJob = null
         runCatching { transport.stopServer() }

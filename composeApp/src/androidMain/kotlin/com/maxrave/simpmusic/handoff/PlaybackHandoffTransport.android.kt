@@ -1,9 +1,12 @@
 package com.maxrave.simpmusic.handoff
 
+import android.content.Context
+import android.net.wifi.WifiManager
 import android.os.Build
 import com.maxrave.logger.Logger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.koin.mp.KoinPlatform.getKoin
 import java.io.BufferedInputStream
 import java.io.OutputStream
 import java.net.DatagramPacket
@@ -27,6 +30,9 @@ actual class PlaybackHandoffTransport actual constructor() {
     private val running = AtomicBoolean(false)
     private var serverSocket: ServerSocket? = null
     private var udpSocket: DatagramSocket? = null
+    private var multicastLock: WifiManager.MulticastLock? = null
+    @Volatile
+    private var peerCallback: ((HandoffPeer) -> Unit)? = null
 
     actual fun defaultDeviceName(): String {
         val model = Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android"
@@ -54,7 +60,19 @@ actual class PlaybackHandoffTransport actual constructor() {
                 ServerSocket(0)
             }
         serverSocket = server
+        peerCallback = onPeerDiscovered
         running.set(true)
+
+        // Hold a Wi-Fi MulticastLock while listening so Android Wi-Fi drivers deliver UDP broadcasts.
+        runCatching {
+            val ctx = getKoin().getOrNull<Context>()
+            val wifi = ctx?.applicationContext?.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            multicastLock =
+                wifi?.createMulticastLock("SimpMusic-Handoff")?.apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+        }
 
         thread(name = "SimpMusic-Handoff-HTTP", isDaemon = true) {
             while (running.get() && !server.isClosed) {
@@ -120,11 +138,52 @@ actual class PlaybackHandoffTransport actual constructor() {
     }
 
     actual fun broadcastDiscoverPing() {
-        val socket = udpSocket ?: return
+        if (!running.get()) return
+        val onPeer = peerCallback
         val bytes = PlaybackHandoffWire.DISCOVER_PING.toByteArray(StandardCharsets.UTF_8)
-        for (addr in broadcastAddresses()) {
+        val targets = broadcastAddresses()
+        // Use a dedicated ephemeral UDP socket (port 0) so unicast beacon replies from PCs always
+        // return cleanly to this socket without colliding with the passive port-49877 listener.
+        thread(name = "SimpMusic-Handoff-Probe", isDaemon = true) {
             runCatching {
-                socket.send(DatagramPacket(bytes, bytes.size, addr, PlaybackHandoffWire.UDP_DISCOVERY_PORT))
+                DatagramSocket().use { probe ->
+                    probe.broadcast = true
+                    probe.soTimeout = 1_500
+                    for (addr in targets) {
+                        runCatching {
+                            probe.send(DatagramPacket(bytes, bytes.size, addr, PlaybackHandoffWire.UDP_DISCOVERY_PORT))
+                        }
+                    }
+                    val deadline = System.currentTimeMillis() + 1_800L
+                    val buf = ByteArray(4096)
+                    while (running.get() && System.currentTimeMillis() < deadline) {
+                        try {
+                            val packet = DatagramPacket(buf, buf.size)
+                            probe.receive(packet)
+                            val msg = String(packet.data, 0, packet.length, StandardCharsets.UTF_8).trim()
+                            val beacon = PlaybackHandoffWire.decodeBeacon(msg)
+                            if (beacon != null && beacon.httpPort > 0) {
+                                onPeer?.invoke(
+                                    HandoffPeer(
+                                        deviceId = beacon.deviceId,
+                                        deviceName = beacon.deviceName,
+                                        platform = beacon.platform,
+                                        host = packet.address.hostAddress ?: "",
+                                        httpPort = beacon.httpPort,
+                                        nowPlayingTitle = beacon.nowPlayingTitle,
+                                        nowPlayingArtist = beacon.nowPlayingArtist,
+                                        isPlaying = beacon.isPlaying,
+                                        activeRoomCode = beacon.activeRoomCode,
+                                        wholeHomeGroupId = beacon.wholeHomeGroupId,
+                                        speakers = beacon.speakers,
+                                    ),
+                                )
+                            }
+                        } catch (_: Exception) {
+                            break
+                        }
+                    }
+                }
             }
         }
     }
@@ -215,10 +274,15 @@ actual class PlaybackHandoffTransport actual constructor() {
 
     actual fun stopServer() {
         running.set(false)
+        peerCallback = null
         runCatching { serverSocket?.close() }
         serverSocket = null
         runCatching { udpSocket?.close() }
         udpSocket = null
+        runCatching {
+            if (multicastLock?.isHeld == true) multicastLock?.release()
+        }
+        multicastLock = null
     }
 
     private fun handleHttpClient(
@@ -333,11 +397,30 @@ actual class PlaybackHandoffTransport actual constructor() {
             while (interfaces.hasMoreElements()) {
                 val iface = interfaces.nextElement()
                 if (!iface.isUp || iface.isLoopback) continue
+                val name = iface.name.orEmpty().lowercase()
+                if (name.startsWith("rmnet") || name.startsWith("ccmni") || name.startsWith("tun")) continue
                 for (ifAddr in iface.interfaceAddresses) {
                     if (ifAddr.address is Inet4Address) {
                         ifAddr.broadcast?.let { result.add(it) }
                     }
                 }
+            }
+        }
+        runCatching {
+            val ctx = getKoin().getOrNull<Context>()
+            val wifi = ctx?.applicationContext?.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            @Suppress("DEPRECATION")
+            val dhcp = wifi?.dhcpInfo
+            if (dhcp != null && dhcp.ipAddress != 0 && dhcp.netmask != 0) {
+                val broadcast = (dhcp.ipAddress and dhcp.netmask) or dhcp.netmask.inv()
+                val quads =
+                    byteArrayOf(
+                        (broadcast and 0xFF).toByte(),
+                        ((broadcast shr 8) and 0xFF).toByte(),
+                        ((broadcast shr 16) and 0xFF).toByte(),
+                        ((broadcast shr 24) and 0xFF).toByte(),
+                    )
+                result.add(InetAddress.getByAddress(quads))
             }
         }
         runCatching { result.add(InetAddress.getByName("255.255.255.255")) }
