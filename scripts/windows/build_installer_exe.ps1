@@ -516,7 +516,7 @@ if ($LASTEXITCODE -ne 0 -or !(Test-Path $stubExe)) {
 Write-Host "Creating payload zip from $AppDir..."
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 if (Test-Path $payloadZip) { Remove-Item $payloadZip -Force }
-[System.IO.Compression.ZipFile]::CreateFromDirectory($AppDir, $payloadZip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+[System.IO.Compression.ZipFile]::CreateFromDirectory($AppDir, $payloadZip, [System.IO.Compression.CompressionLevel]::Fastest, $false)
 
 Write-Host "Combining stub.exe + payload.zip into $OutputExe..."
 $stubBytes = [System.IO.File]::ReadAllBytes($stubExe)
