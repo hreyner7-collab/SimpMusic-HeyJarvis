@@ -575,6 +575,9 @@ fun SettingScreen(
     val videoQuality by viewModel.videoQuality.collectAsStateWithLifecycle()
     val sendData by remember { viewModel.sendBackToGoogle.map { it == TRUE } }.collectAsStateWithLifecycle(initialValue = false)
     val normalizeVolume by remember { viewModel.normalizeVolume.map { it == TRUE } }.collectAsStateWithLifecycle(initialValue = false)
+    val studioMasteringEnabled by viewModel.studioMasteringEnabled.collectAsStateWithLifecycle(initialValue = true)
+    val dynamicLoudnessEnabled by viewModel.dynamicLoudnessEnabled.collectAsStateWithLifecycle(initialValue = false)
+    val activeAutoEqLabel by viewModel.activeAutoEqLabel.collectAsStateWithLifecycle(initialValue = "")
     val skipSilent by remember { viewModel.skipSilent.map { it == TRUE } }.collectAsStateWithLifecycle(initialValue = false)
     val savePlaybackState by remember { viewModel.savedPlaybackState.map { it == TRUE } }.collectAsStateWithLifecycle(initialValue = false)
     val killServiceOnExit by remember { viewModel.killServiceOnExit.map { it == TRUE } }.collectAsStateWithLifecycle(initialValue = true)
@@ -1508,6 +1511,26 @@ fun SettingScreen(
                         }
                     }
                 }
+            }
+        }
+        item(key = "studio_audio_mastering") {
+            SettingGroup(title = "Studio Audio & Mastering") {
+                SettingItem(
+                    title = "Studio Mastering",
+                    subtitle = "Apple Digital Masters curve, -16 LUFS Sound Check & -1.0 dBTP true-peak headroom (live A/B toggle)",
+                    switch = (studioMasteringEnabled to { viewModel.setStudioMasteringEnabled(it) }),
+                )
+                SettingItem(
+                    title = "Dynamic Loudness (Fletcher-Munson)",
+                    subtitle = "Boosts sub-bass & treble gently at low listening volumes, flattens at high volume",
+                    switch = (dynamicLoudnessEnabled to { viewModel.setDynamicLoudnessEnabled(it) }),
+                )
+                val buds3Active = activeAutoEqLabel == "Samsung Galaxy Buds3 Pro (Harman)"
+                SettingItem(
+                    title = "Galaxy Buds3 Pro AutoEQ",
+                    subtitle = if (buds3Active) "Active — Harman 10-band calibration (tap to turn off)" else "Tap to apply calibrated 10-band Harman EQ for Galaxy Buds3 Pro",
+                    onClick = { viewModel.applyGalaxyBuds3ProAutoEq() },
+                )
             }
         }
         if (getPlatform() == Platform.Android) {

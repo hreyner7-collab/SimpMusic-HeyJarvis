@@ -117,6 +117,12 @@ class SettingsViewModel(
     val loggedIn: StateFlow<String?> = _loggedIn
     private var _normalizeVolume: MutableStateFlow<String?> = MutableStateFlow(null)
     val normalizeVolume: StateFlow<String?> = _normalizeVolume
+    val studioMasteringEnabled: kotlinx.coroutines.flow.Flow<Boolean> =
+        dataStoreManager.studioMasteringEnabled.map { it == DataStoreManager.Values.TRUE }
+    val dynamicLoudnessEnabled: kotlinx.coroutines.flow.Flow<Boolean> =
+        dataStoreManager.dynamicLoudnessEnabled.map { it == DataStoreManager.Values.TRUE }
+    val activeAutoEqLabel: kotlinx.coroutines.flow.Flow<String> =
+        dataStoreManager.equalizerAutoEqProfile.map { it.substringBefore("\n") }
     private var _skipSilent: MutableStateFlow<String?> = MutableStateFlow(null)
     val skipSilent: StateFlow<String?> = _skipSilent
     private var _savedPlaybackState: MutableStateFlow<String?> = MutableStateFlow(null)
@@ -1450,6 +1456,39 @@ class SettingsViewModel(
         viewModelScope.launch {
             dataStoreManager.setNormalizeVolume(normalizeVolume)
             getNormalizeVolume()
+        }
+    }
+
+    fun setStudioMasteringEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            dataStoreManager.setStudioMasteringEnabled(enabled)
+        }
+    }
+
+    fun setDynamicLoudnessEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            dataStoreManager.setDynamicLoudnessEnabled(enabled)
+        }
+    }
+
+    fun applyGalaxyBuds3ProAutoEq() {
+        viewModelScope.launch {
+            val label = "Samsung Galaxy Buds3 Pro (Harman)"
+            val currentLabel = dataStoreManager.equalizerAutoEqProfile.first().substringBefore("\n")
+            if (currentLabel == label && dataStoreManager.equalizerEnabled.first() == DataStoreManager.Values.TRUE) {
+                dataStoreManager.setEqualizerEnabled(false)
+                dataStoreManager.setEqualizerAutoEqProfile("", emptyList())
+                makeToast("Galaxy Buds3 Pro AutoEQ disabled")
+            } else {
+                // Calibrated 10-band ISO octave AutoEQ (31..16k Hz) for Galaxy Buds3 Pro dual-amp drivers:
+                // tames 62-125 Hz mid-bass warmth and 4-8 kHz planar peak, lifts 2 kHz vocal clarity.
+                val bands = listOf(-1.5f, -2.2f, -1.8f, -0.6f, 0.4f, 0.6f, 1.8f, -1.4f, -1.6f, 0.8f)
+                dataStoreManager.setEqualizerAutoEqProfile(label, bands)
+                dataStoreManager.setEqualizerBands(bands)
+                dataStoreManager.setEqualizerPreamp(-1.8f)
+                dataStoreManager.setEqualizerEnabled(true)
+                makeToast("Galaxy Buds3 Pro AutoEQ enabled")
+            }
         }
     }
 
