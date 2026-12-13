@@ -57,8 +57,8 @@ EOF
 }
 
 build_simulator() {
-  echo "=== [Simulator] Compiling ComposeApp.framework (iosSimulatorArm64 Debug) ==="
-  ./gradlew :composeApp:linkDebugFrameworkIosSimulatorArm64 --no-daemon --no-configuration-cache \
+  echo "=== [Simulator] Compiling ComposeApp.framework (iosSimulatorArm64 Debug) & Resources ==="
+  ./gradlew :composeApp:linkDebugFrameworkIosSimulatorArm64 :composeApp:iosSimulatorArm64AggregateResources --no-daemon --no-configuration-cache \
     -Pkotlin.native.cacheKind=none \
     -Dorg.gradle.jvmargs="-Xmx8g -XX:MaxMetaspaceSize=1g" \
     -Pkotlin.native.jvmArgs="-Xmx8g" \
@@ -93,14 +93,15 @@ build_simulator() {
     cp build/ios-icon-sim/AppIcon*.png "$app_dir/" 2>/dev/null || true
     /usr/libexec/PlistBuddy -c "Merge build/ios-icon-sim/partial.plist" "$app_dir/Info.plist" 2>/dev/null || true
   fi
-  cp -R composeApp/build/compose/ios/composeApp/compose-resources "$app_dir/" 2>/dev/null || true
+  mkdir -p "$app_dir/compose-resources"
+  cp -R composeApp/build/kotlin-multiplatform-resources/aggregated-resources/iosSimulatorArm64/composeResources "$app_dir/compose-resources/"
   codesign --force --sign - "$app_dir"
   echo "Built Simulator app: $app_dir"
 }
 
 build_ipa() {
-  echo "=== [iPhone Release] Compiling ComposeApp.framework (iosArm64 Release) ==="
-  ./gradlew :composeApp:linkReleaseFrameworkIosArm64 --no-daemon --no-configuration-cache \
+  echo "=== [iPhone Release] Compiling ComposeApp.framework (iosArm64 Release) & Resources ==="
+  ./gradlew :composeApp:linkReleaseFrameworkIosArm64 :composeApp:iosArm64AggregateResources --no-daemon --no-configuration-cache \
     -Pkotlin.native.cacheKind=none \
     -Dorg.gradle.jvmargs="-Xmx8g -XX:MaxMetaspaceSize=1g" \
     -Pkotlin.native.jvmArgs="-Xmx8g" \
@@ -136,7 +137,8 @@ build_ipa() {
     cp build/ios-icon-dev/AppIcon*.png "$app_dir/" 2>/dev/null || true
     /usr/libexec/PlistBuddy -c "Merge build/ios-icon-dev/partial.plist" "$app_dir/Info.plist" 2>/dev/null || true
   fi
-  cp -R composeApp/build/compose/ios/composeApp/compose-resources "$app_dir/" 2>/dev/null || true
+  mkdir -p "$app_dir/compose-resources"
+  cp -R composeApp/build/kotlin-multiplatform-resources/aggregated-resources/iosArm64/composeResources "$app_dir/compose-resources/"
   codesign --force --sign - --entitlements iosApp/Entitlements.plist "$app_dir"
 
   local ipa_path="$ROOT_DIR/build/release-assets/SimpMusic-HeyJarvis-v${VERSION}-ios.ipa"

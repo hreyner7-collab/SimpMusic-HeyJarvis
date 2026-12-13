@@ -3,27 +3,87 @@ name: Build Real KMP ComposeApp iOS Framework
 on:
   workflow_dispatch:
     inputs:
-      publish_release:
-        description: "Publish separate ios-vX.Y.Z-heyjarvis GitHub release (--latest=false)"
+      verify_run_id:
+        description: "Optional existing run ID to fast-verify Simulator launch after injecting aggregated compose-resources"
         required: false
-        default: "false"
-        type: boolean
-  push:
-    branches:
-      - release/2.6.25
-    paths:
-      - "composeApp/src/iosMain/**"
-      - "iosApp/KmpHost/**"
-      - "iosApp/Info*.plist"
-      - "scripts/ios/build-kmp-ios.sh"
-      - ".github/workflows/ios-kmp-framework.yml"
+        default: ""
+        type: string
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
+  verify-simulator-fast:
+    name: Fast Verify KMP Simulator Launch with Compose Resources
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_run_id != '' }}
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository (with core submodule)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Select Xcode 16 (iOS 18 SDK)
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '16'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Assemble Aggregated iOS Compose Resources
+        run: |
+          chmod +x gradlew
+          ./gradlew :composeApp:iosSimulatorArm64AggregateResources --no-daemon --console=plain
+
+      - name: Inject Compose Resources into Simulator .app & Launch on iPhone 15 Pro Simulator
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p build/fast-verify dist/ios-kmp-verify/results
+          gh run download "${{ inputs.verify_run_id }}" --name SimpMusic-HeyJarvis-iOS-KMP --dir build/fast-verify
+          unzip -q build/fast-verify/SimpMusic-HeyJarvis-*-iOS-Simulator.app.zip -d build/fast-verify
+          mkdir -p build/fast-verify/SimpMusic.app/compose-resources
+          cp -R composeApp/build/kotlin-multiplatform-resources/aggregated-resources/iosSimulatorArm64/composeResources build/fast-verify/SimpMusic.app/compose-resources/
+          codesign --force --sign - build/fast-verify/SimpMusic.app
+
+          RT="$(xcrun simctl list runtimes | grep -E 'iOS 18' | head -1 | sed -E 's/.*(com\.apple\.CoreSimulator\.SimRuntime\.[A-Za-z0-9-]+).*/\1/')"
+          [ -z "$RT" ] && RT="$(xcrun simctl list runtimes | grep -E 'iOS' | tail -1 | sed -E 's/.*(com\.apple\.CoreSimulator\.SimRuntime\.[A-Za-z0-9-]+).*/\1/')"
+          UDID="$(xcrun simctl create SimpVerify 'iPhone 15 Pro' "$RT" 2>/dev/null || xcrun simctl list devices available | grep -E 'iPhone' | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b || true
+          xcrun simctl install "$UDID" build/fast-verify/SimpMusic.app
+          xcrun simctl launch --console-pty "$UDID" com.maxrave.simpmusic > dist/ios-kmp-verify/results/launch.log 2>&1 &
+          LAUNCH_PID=$!
+          sleep 20
+          xcrun simctl io "$UDID" screenshot dist/ios-kmp-verify/results/kmp-01-home.png || true
+          echo "=== LAUNCH LOG ==="
+          head -c 12000 dist/ios-kmp-verify/results/launch.log || true
+          echo "=== CRASH REPORTS ==="
+          ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i simp || true
+          cp ~/Library/Logs/DiagnosticReports/SimpMusic* dist/ios-kmp-verify/results/ 2>/dev/null || true
+          if ps -p $LAUNCH_PID >/dev/null 2>&1; then
+            echo "STATUS: SimpMusic process still running cleanly after 20s!"
+          fi
+
+      - name: Upload Fast Verification Screenshot & Logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: SimpMusic-HeyJarvis-iOS-Verify
+          path: dist/ios-kmp-verify/**
+
   build-kmp-ios:
     name: Build & Verify KMP ComposeApp iOS Simulator & Release IPA
+    if: ${{ inputs.verify_run_id == '' }}
     runs-on: macos-15
     steps:
       - name: Checkout repository (with core submodule)
@@ -68,9 +128,7 @@ jobs:
           mkdir -p dist/ios-kmp/results
           RT="$(xcrun simctl list runtimes | grep -E 'iOS 18' | head -1 | sed -E 's/.*(com\.apple\.CoreSimulator\.SimRuntime\.[A-Za-z0-9-]+).*/\1/')"
           [ -z "$RT" ] && RT="$(xcrun simctl list runtimes | grep -E 'iOS' | tail -1 | sed -E 's/.*(com\.apple\.CoreSimulator\.SimRuntime\.[A-Za-z0-9-]+).*/\1/')"
-          echo "Runtime: $RT"
           UDID="$(xcrun simctl create SimpTest 'iPhone 15 Pro' "$RT" 2>/dev/null || xcrun simctl list devices available | grep -E 'iPhone' | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')"
-          echo "UDID: $UDID"
           xcrun simctl boot "$UDID" || true
           xcrun simctl bootstatus "$UDID" -b || true
           xcrun simctl install "$UDID" build/kmp-sim/SimpMusic.app
