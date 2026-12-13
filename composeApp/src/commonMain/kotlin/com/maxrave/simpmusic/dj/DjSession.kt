@@ -1,5 +1,7 @@
 package com.maxrave.simpmusic.dj
 
+import com.maxrave.simpmusic.expect.platformSynchronized
+
 import com.maxrave.common.Config
 import com.maxrave.domain.data.entities.SongEntity
 import com.maxrave.domain.data.model.browse.album.Track
@@ -56,17 +58,17 @@ object DjSessionState {
     }
 
     fun begin(list: List<DjPick>) {
-        synchronized(picks) {
+        platformSynchronized(picks) {
             picks.clear()
             list.forEach { picks[it.track.videoId] = it }
         }
         _active.value = true
     }
 
-    fun pickFor(videoId: String): DjPick? = synchronized(picks) { picks[videoId] }
+    fun pickFor(videoId: String): DjPick? = platformSynchronized(picks) { picks[videoId] }
 
     fun end() {
-        synchronized(picks) { picks.clear() }
+        platformSynchronized(picks) { picks.clear() }
         _active.value = false
     }
 }

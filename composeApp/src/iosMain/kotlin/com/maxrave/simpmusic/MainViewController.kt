@@ -52,7 +52,7 @@ fun MainViewController() =
                 loadAllModules(
                     AppIdentity(
                         applicationId = "com.maxrave.simpmusic",
-                        versionName = "2.6.13",
+                        versionName = "2.6.83",
                         platform = "iOS",
                     ),
                 )

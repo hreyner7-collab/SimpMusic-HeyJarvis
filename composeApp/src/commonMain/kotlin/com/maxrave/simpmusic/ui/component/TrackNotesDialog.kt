@@ -48,7 +48,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import java.lang.System
+import com.maxrave.simpmusic.expect.platformCurrentTimeMillis
 
 private const val TRACK_NOTES_KEY = "track_notes_json"
 
@@ -99,7 +99,7 @@ suspend fun DataStoreManager.saveTrackNote(
                 title = title,
                 artist = artist,
                 note = trimmed,
-                updatedAtEpochMs = System.currentTimeMillis(),
+                updatedAtEpochMs = platformCurrentTimeMillis(),
             )
     }
     putString(

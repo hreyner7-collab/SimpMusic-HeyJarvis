@@ -1,5 +1,7 @@
 package com.maxrave.simpmusic.lighting
 
+import com.maxrave.simpmusic.expect.platformSynchronized
+
 import com.maxrave.domain.manager.DataStoreManager
 import com.maxrave.domain.mediaservice.handler.MediaPlayerHandler
 import com.maxrave.domain.mediaservice.player.AudioVisualizerBus
@@ -168,7 +170,7 @@ class SmartLightingManager(
                                             _lastColor.value = due.color
                                             _activeCue.value = due.cue
                                             for (device in activeDevices) {
-                                                val canLaunch = synchronized(inFlightDevices) { inFlightDevices.add(device.id) }
+                                                val canLaunch = platformSynchronized(inFlightDevices) { inFlightDevices.add(device.id) }
                                                 if (canLaunch) {
                                                     launch {
                                                         try {
@@ -182,7 +184,7 @@ class SmartLightingManager(
                                                                 isBeatHit = due.isBeatHit,
                                                             )
                                                         } finally {
-                                                            synchronized(inFlightDevices) { inFlightDevices.remove(device.id) }
+                                                            platformSynchronized(inFlightDevices) { inFlightDevices.remove(device.id) }
                                                         }
                                                     }
                                                 }
