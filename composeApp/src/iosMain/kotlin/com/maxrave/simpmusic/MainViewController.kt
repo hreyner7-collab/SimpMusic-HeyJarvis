@@ -17,6 +17,7 @@ import com.maxrave.domain.data.model.intent.GenericIntent
 import com.maxrave.domain.repository.CacheRepository
 import com.maxrave.simpmusic.di.viewModelModule
 import com.maxrave.simpmusic.utils.PerformanceRuntime
+import com.maxrave.simpmusic.utils.VersionManager
 import com.maxrave.simpmusic.utils.detectHardwareProfile
 import com.maxrave.simpmusic.viewModel.SharedViewModel
 import io.ktor.client.HttpClient
@@ -65,6 +66,7 @@ fun MainViewController() =
     ComposeUIViewController {
         if (!koinStarted) {
             koinStarted = true
+            VersionManager.initialize()
             startKoin {
                 modules(iosPlatformModule, viewModelModule)
             }

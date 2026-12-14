@@ -48,8 +48,8 @@ final class SimpMusicUITests: XCTestCase {
     }
 
     private func dismissOnboardingDialogs(_ app: XCUIApplication) {
-        for _ in 0..<5 {
-            if tapMatchingText(app, ["Later", "I understand", "OK", "Close", "Dismiss"], timeout: 1.5) {
+        for _ in 0..<6 {
+            if tapMatchingText(app, ["Later", "Cancel", "I understand", "OK", "Close", "Dismiss"], timeout: 1.5) {
                 sleep(1)
                 continue
             }
@@ -152,20 +152,22 @@ final class SimpMusicUITests: XCTestCase {
         timings.append(("Open Search", Int(Date().timeIntervalSince(tSearch) * 1000)))
         saveShot("kmp-06-search")
 
-        // 7. Return Home -> open a playlist/song -> start playback -> verify MiniPlayer appears
+        // 7. Return Home -> wait for feed -> open Christmas Hits / first card -> start playback -> MiniPlayer
         if !tapMatchingText(app, ["Home"], timeout: 1.5) {
             tapNormalized(app, dx: 0.29, dy: 0.91)
         }
-        sleep(2)
-        let tPlay = Date()
-        // Tap first song/playlist card on Home
-        tapNormalized(app, dx: 0.25, dy: 0.48)
         sleep(3)
+        let tPlay = Date()
+        // Tap first playlist/song card under "The holiday season" / Home feed
+        tapNormalized(app, dx: 0.25, dy: 0.46)
+        sleep(4)
         // If it opened a playlist/album detail screen, tap its Play button!
-        if tapMatchingText(app, ["Play"], timeout: 2.0) {
-            sleep(4)
+        if tapMatchingText(app, ["Play"], timeout: 2.5) {
+            sleep(5)
         } else {
-            sleep(3)
+            // Fallback: tap first track row in playlist
+            tapNormalized(app, dx: 0.40, dy: 0.78)
+            sleep(5)
         }
         assertAlive(app, "Start song playback + MiniPlayer")
         timings.append(("Start playback + MiniPlayer", Int(Date().timeIntervalSince(tPlay) * 1000)))
