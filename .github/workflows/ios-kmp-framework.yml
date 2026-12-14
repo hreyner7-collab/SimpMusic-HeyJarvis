@@ -2,6 +2,23 @@ name: Build Real KMP ComposeApp iOS Framework
 
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "Which jobs to run: all or ipa_only"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - ipa_only
+      macos_runner:
+        description: "macOS runner pool (macos-14 or macos-15)"
+        required: false
+        default: "macos-14"
+        type: choice
+        options:
+          - macos-14
+          - macos-15
 
 permissions:
   contents: write
@@ -10,7 +27,8 @@ permissions:
 jobs:
   simulator-verify:
     name: iPhone Simulator DSP Tests, Self-Audit & Automated UI Walkthrough
-    runs-on: macos-15
+    if: ${{ inputs.mode != 'ipa_only' }}
+    runs-on: ${{ inputs.macos_runner || 'macos-15' }}
     steps:
       - name: Checkout repository (with core submodule)
         uses: actions/checkout@v4
@@ -103,7 +121,7 @@ jobs:
 
   iphone-release-ipa:
     name: Build Physical iPhone Release ARM64 IPA
-    runs-on: macos-15
+    runs-on: ${{ inputs.macos_runner || 'macos-14' }}
     steps:
       - name: Checkout repository (with core submodule)
         uses: actions/checkout@v4
