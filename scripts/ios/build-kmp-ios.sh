@@ -104,8 +104,8 @@ build_ipa() {
   echo "=== [iPhone Release] Compiling ComposeApp.framework (iosArm64 Release) & Resources ==="
   ./gradlew :composeApp:linkReleaseFrameworkIosArm64 :composeApp:iosArm64AggregateResources --no-daemon --no-configuration-cache \
     -Pkotlin.native.cacheKind=none \
-    -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1g" \
-    -Pkotlin.native.jvmArgs="-Xmx5g" \
+    -Dorg.gradle.jvmargs="-Xmx8g -XX:MaxMetaspaceSize=1g" \
+    -Pkotlin.native.jvmArgs="-Xmx8g" \
     --max-workers=2 \
     --console=plain
 
