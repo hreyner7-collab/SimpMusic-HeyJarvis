@@ -20,6 +20,9 @@ struct SimpMusicKmpApp: App {
         WindowGroup {
             ComposeView()
                 .ignoresSafeArea(.all)
+                .onOpenURL { url in
+                    MainViewControllerKt.handleIncomingUrl(url: url.absoluteString)
+                }
         }
     }
 

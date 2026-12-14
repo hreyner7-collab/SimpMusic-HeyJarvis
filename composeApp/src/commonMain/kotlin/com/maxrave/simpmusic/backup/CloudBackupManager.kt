@@ -64,7 +64,13 @@ class CloudBackupManager(
     private val httpClient: CloudBackupHttpClient = KtorCloudBackupHttpClient(),
     private val unmeteredCheck: () -> Boolean = { getPlatform() == Platform.Desktop || isOnUnmeteredNetwork() },
     private val clockNowMs: () -> Long = { Clock.System.now().toEpochMilliseconds() },
-    private val deviceNameProvider: () -> String = { if (getPlatform() == Platform.Android) "SimpMusic Android" else "SimpMusic Desktop" },
+    private val deviceNameProvider: () -> String = {
+        when (getPlatform()) {
+            Platform.Android -> "SimpMusic Android"
+            Platform.iOS -> "SimpMusic iOS"
+            else -> "SimpMusic Desktop"
+        }
+    },
     private val appVersionProvider: () -> String = { runCatching { VersionManager.getVersionName() }.getOrDefault("2.6.43") },
 ) {
     private val mutex = Mutex()

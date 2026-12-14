@@ -214,7 +214,7 @@ fun MiniPlayer(
     val offsetX = remember { Animatable(initialValue = 0f) }
     val offsetY = remember { Animatable(0f) }
 
-    if (getPlatform() == Platform.Android) {
+    if (getPlatform() != Platform.Desktop) {
         // One shape for both the Card and the clip below. They must not diverge: the clip wraps
         // the Card's own background draw, so the larger radius wins and silently becomes the
         // visible one.

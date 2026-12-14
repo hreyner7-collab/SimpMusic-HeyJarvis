@@ -186,7 +186,8 @@ fun SpotifyLoginScreen(
                     )
                 }
             } else {
-                // Android keeps the original WebView and its sign-in callback.
+                var spotifyLoginCaptured by rememberSaveable { mutableStateOf(false) }
+                // Android & iOS WebView sign-in callback.
                 PlatformWebView(
                     state,
                     Config.SPOTIFY_LOG_IN_URL,
@@ -195,27 +196,26 @@ fun SpotifyLoginScreen(
                     val cookie = cookieManager.getCookie(url)
                     cookie.takeIf {
                         it.isNotEmpty()
-                    }?.let { cookie ->
+                    }?.let { rawCookie ->
                         val cookies =
-                            cookie.split("; ").map {
-                                val (key, value) = it.split("=")
-                                key to value
+                            rawCookie.split("; ").mapNotNull { entry ->
+                                val parts = entry.split("=", limit = 2)
+                                if (parts.size == 2 && parts[0].isNotBlank()) parts[0] to parts[1] else null
                             }
                         viewModel.setFullSpotifyCookies(cookies)
                     }
                     // Some login flows land on the status page with a query string appended
-                    // (e.g. /en/status?flow_ctx=...). Anchoring right after `status` made those
-                    // URLs fail the match silently, so sp_dc was never saved and auto-login
-                    // appeared to do nothing.
+                    // (e.g. /en/status?flow_ctx=...) or redirect directly to open.spotify.com
+                    // once sp_dc is issued. Match both cleanly without double-saving.
                     val statusUrl = Regex("^https://accounts\\.spotify\\.com/(?:[^/]+/)?status(?:\\?.*)?$")
-                    if (statusUrl.matches(url)) {
-                        cookie
-                            .takeIf {
-                                it.isNotEmpty()
-                            }?.let {
-                                viewModel.saveSpotifySpdc(it)
-                            }
-                        cookieManager.removeAllCookies()
+                    val openSpotifyUrl = url.startsWith("https://open.spotify.com/")
+                    val hasSpdc = cookie.contains("sp_dc=")
+                    if (!spotifyLoginCaptured && (statusUrl.matches(url) || (openSpotifyUrl && hasSpdc))) {
+                        if (cookie.isNotEmpty() && (hasSpdc || statusUrl.matches(url))) {
+                            spotifyLoginCaptured = true
+                            viewModel.saveSpotifySpdc(cookie)
+                            cookieManager.removeAllCookies()
+                        }
                     }
                 }
             }

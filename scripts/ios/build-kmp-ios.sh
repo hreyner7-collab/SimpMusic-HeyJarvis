@@ -81,7 +81,7 @@ build_simulator() {
     -F "$sim_fw" \
     -framework ComposeApp \
     -framework AVFoundation -framework AVFAudio -framework MediaPlayer \
-    -framework MediaToolbox -framework AudioToolbox \
+    -framework MediaToolbox -framework AudioToolbox -framework WebKit \
     -framework Metal -framework CoreMedia -framework QuartzCore -framework UIKit \
     -Xlinker -dead_strip -Xlinker -lsqlite3 -Xlinker -lc++ \
     -Xlinker -rpath -Xlinker @executable_path/Frameworks \
@@ -126,7 +126,7 @@ build_ipa() {
     -F "$dev_fw" \
     -framework ComposeApp \
     -framework AVFoundation -framework AVFAudio -framework MediaPlayer \
-    -framework MediaToolbox -framework AudioToolbox \
+    -framework MediaToolbox -framework AudioToolbox -framework WebKit \
     -framework Metal -framework CoreMedia -framework QuartzCore -framework UIKit \
     -Xlinker -dead_strip -Xlinker -lsqlite3 -Xlinker -lc++ \
     -Xlinker -rpath -Xlinker @executable_path/Frameworks \

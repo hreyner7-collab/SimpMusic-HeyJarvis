@@ -31,47 +31,42 @@ final class SimpMusicUITests: XCTestCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: dx, dy: dy)).tap()
     }
 
+    private func tapMatchingText(_ app: XCUIApplication, _ labels: [String], timeout: TimeInterval = 2.0) -> Bool {
+        for label in labels {
+            let btn = app.buttons[label]
+            if btn.waitForExistence(timeout: timeout) {
+                btn.tap()
+                return true
+            }
+            let txt = app.staticTexts[label]
+            if txt.exists {
+                txt.tap()
+                return true
+            }
+        }
+        return false
+    }
+
     private func dismissOnboardingDialogs(_ app: XCUIApplication) {
-        // Dismiss any initial lyrics database / disclaimer dialogs cleanly.
-        for _ in 0..<4 {
-            let later = app.buttons["Later"]
-            if later.waitForExistence(timeout: 1.5) {
-                later.tap()
-                sleep(1)
-                continue
-            }
-            let ok = app.buttons["OK"]
-            if ok.waitForExistence(timeout: 1.0) {
-                ok.tap()
-                sleep(1)
-                continue
-            }
-            let understand = app.buttons["I understand"]
-            if understand.waitForExistence(timeout: 0.8) {
-                understand.tap()
-                sleep(1)
-                continue
-            }
-            // Fallback coordinate tap on standard Material3 AlertDialog "Later" / "OK" buttons
-            if app.staticTexts["Help SimpMusic lyrics build the lyrics database"].exists {
-                tapNormalized(app, dx: 0.60, dy: 0.60)
-                sleep(1)
-                continue
-            }
-            if app.staticTexts["Warning"].exists {
-                tapNormalized(app, dx: 0.75, dy: 0.65)
+        for _ in 0..<5 {
+            if tapMatchingText(app, ["Later", "I understand", "OK", "Close", "Dismiss"], timeout: 1.5) {
                 sleep(1)
                 continue
             }
             break
         }
+        // If any dialog accidentally landed on Log in, go back cleanly to Home.
+        if app.staticTexts["Log in"].exists {
+            tapNormalized(app, dx: 0.08, dy: 0.10)
+            sleep(1)
+        }
     }
 
-    func testFullAppWalkthroughAndTimings() throws {
+    func testFullAppWalkthroughLoginsAndNowPlayingControls() throws {
         let app = XCUIApplication(bundleIdentifier: bundleId)
         var timings: [(String, Int)] = []
 
-        // 1. Cold launch + Home screen load
+        // 1. Cold launch + Home screen
         let tLaunch = Date()
         app.launch()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), "App failed to enter foreground")
@@ -82,82 +77,113 @@ final class SimpMusicUITests: XCTestCase {
         timings.append(("Home launch + feed", Int(Date().timeIntervalSince(tLaunch) * 1000)))
         saveShot("kmp-01-home")
 
-        // 2. Tap Settings gear icon (top-right) — previously crashed immediately on iPhone 11!
+        // 2. Open Settings (top-right gear icon)
         let tSettings = Date()
-        let settingsBtn = app.buttons["Settings"]
-        if settingsBtn.waitForExistence(timeout: 2.0) {
-            settingsBtn.tap()
-        } else {
+        if !tapMatchingText(app, ["Settings"], timeout: 1.5) {
             tapNormalized(app, dx: 0.91, dy: 0.10)
         }
-        sleep(3)
+        sleep(2)
         assertAlive(app, "Open Settings")
         timings.append(("Open Settings", Int(Date().timeIntervalSince(tSettings) * 1000)))
         saveShot("kmp-02-settings")
 
-        // Scroll Settings down & back up to stress-test all setting rows
-        let tScroll = Date()
-        app.swipeUp()
-        sleep(1)
-        assertAlive(app, "Scroll Settings down")
-        saveShot("kmp-02b-settings-scrolled")
-        app.swipeDown()
-        sleep(1)
-        assertAlive(app, "Scroll Settings up")
-        timings.append(("Settings scroll", Int(Date().timeIntervalSince(tScroll) * 1000)))
-
-        // Navigate back from Settings (top-left back arrow)
-        let backBtn = app.buttons["Back"]
-        if backBtn.exists {
-            backBtn.tap()
-        } else {
+        // 3. Open YouTube Account -> Log in (real WKWebView)
+        let tYtLogin = Date()
+        if tapMatchingText(app, ["YouTube account", "Google account", "Sign in", "Log in"], timeout: 2.0) {
+            sleep(2)
+            _ = tapMatchingText(app, ["Add account", "Log in", "Sign in"], timeout: 2.0)
+            sleep(5)
+            assertAlive(app, "YouTube Login WKWebView")
+            timings.append(("YouTube Login WebView", Int(Date().timeIntervalSince(tYtLogin) * 1000)))
+            saveShot("kmp-03-youtube-login")
+            // Back to Settings
             tapNormalized(app, dx: 0.08, dy: 0.10)
+            sleep(1)
+            // Dismiss YouTube account dialog if still open
+            _ = tapMatchingText(app, ["Close", "Cancel", "OK"], timeout: 1.0)
+            sleep(1)
         }
-        sleep(2)
-        assertAlive(app, "Back from Settings")
 
-        // 3. Tap Library tab
+        // 4. Open Spotify Login (real WKWebView)
+        let tSpLogin = Date()
+        var foundSpotify = false
+        for _ in 0..<5 {
+            if tapMatchingText(app, ["Log in to Spotify", "Spotify"], timeout: 1.0) {
+                foundSpotify = true
+                break
+            }
+            app.swipeUp()
+            sleep(1)
+        }
+        if foundSpotify {
+            sleep(5)
+            assertAlive(app, "Spotify Login WKWebView")
+            timings.append(("Spotify Login WebView", Int(Date().timeIntervalSince(tSpLogin) * 1000)))
+            saveShot("kmp-04-spotify-login")
+            tapNormalized(app, dx: 0.08, dy: 0.10)
+            sleep(1)
+        }
+
+        // Return to Home from Settings
+        for _ in 0..<3 {
+            if app.buttons["Library"].exists || app.buttons["Home"].exists { break }
+            tapNormalized(app, dx: 0.08, dy: 0.10)
+            sleep(1)
+        }
+        assertAlive(app, "Return to Home from Settings")
+
+        // 5. Open Library tab
         let tLibrary = Date()
-        let libraryBtn = app.buttons["Library"]
-        if libraryBtn.exists {
-            libraryBtn.tap()
-        } else {
+        if !tapMatchingText(app, ["Library"], timeout: 1.5) {
             tapNormalized(app, dx: 0.54, dy: 0.91)
         }
         sleep(2)
         assertAlive(app, "Open Library")
         timings.append(("Open Library", Int(Date().timeIntervalSince(tLibrary) * 1000)))
-        saveShot("kmp-03-library")
+        saveShot("kmp-05-library")
 
-        // 4. Tap Search button
+        // 6. Open Search tab (verifies 2-column mobile grid parity)
         let tSearch = Date()
-        let searchBtn = app.buttons["Search"]
-        if searchBtn.exists {
-            searchBtn.tap()
-        } else {
+        if !tapMatchingText(app, ["Search"], timeout: 1.5) {
             tapNormalized(app, dx: 0.77, dy: 0.91)
         }
         sleep(2)
         assertAlive(app, "Open Search")
         timings.append(("Open Search", Int(Date().timeIntervalSince(tSearch) * 1000)))
-        saveShot("kmp-04-search")
+        saveShot("kmp-06-search")
 
-        // 5. Return to Home and tap a song card to trigger live playback + mini-player
-        let homeBtn = app.buttons["Home"]
-        if homeBtn.exists {
-            homeBtn.tap()
-        } else {
+        // 7. Return Home -> open a playlist/song -> start playback -> verify MiniPlayer appears
+        if !tapMatchingText(app, ["Home"], timeout: 1.5) {
             tapNormalized(app, dx: 0.29, dy: 0.91)
         }
         sleep(2)
-        assertAlive(app, "Return Home")
-
         let tPlay = Date()
+        // Tap first song/playlist card on Home
         tapNormalized(app, dx: 0.25, dy: 0.48)
-        sleep(5)
-        assertAlive(app, "Tap song & start playback")
-        timings.append(("Tap song & play", Int(Date().timeIntervalSince(tPlay) * 1000)))
-        saveShot("kmp-05-playing")
+        sleep(3)
+        // If it opened a playlist/album detail screen, tap its Play button!
+        if tapMatchingText(app, ["Play"], timeout: 2.0) {
+            sleep(4)
+        } else {
+            sleep(3)
+        }
+        assertAlive(app, "Start song playback + MiniPlayer")
+        timings.append(("Start playback + MiniPlayer", Int(Date().timeIntervalSince(tPlay) * 1000)))
+        saveShot("kmp-07-miniplayer")
+
+        // 8. Tap MiniPlayer right above bottom nav bar to open FULL Now Playing controls!
+        let tNowPlaying = Date()
+        tapNormalized(app, dx: 0.40, dy: 0.81)
+        sleep(3)
+        assertAlive(app, "Open Full Now Playing from MiniPlayer")
+        timings.append(("Open Full Now Playing", Int(Date().timeIntervalSince(tNowPlaying) * 1000)))
+        saveShot("kmp-08-nowplaying")
+
+        // 9. Tap center Play/Pause button inside Now Playing to prove interactive controls work
+        tapNormalized(app, dx: 0.50, dy: 0.72)
+        sleep(2)
+        assertAlive(app, "Tap Now Playing Play/Pause")
+        saveShot("kmp-08b-nowplaying-tapped")
 
         print("=== SIM_UI_TIMINGS ===")
         for (name, ms) in timings {

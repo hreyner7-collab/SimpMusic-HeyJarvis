@@ -10,7 +10,14 @@ actual object AppUpdater {
     actual val state: StateFlow<AppUpdateState> = _state.asStateFlow()
 
     actual fun startUpdate(tagName: String?) {
-        _state.value = AppUpdateState.Error("In-app updates are supported on Windows and Android.")
+        val url =
+            if (!tagName.isNullOrBlank()) {
+                "https://github.com/hreyner7-collab/SimpMusic-HeyJarvis/releases/tag/$tagName"
+            } else {
+                "https://github.com/hreyner7-collab/SimpMusic-HeyJarvis/releases"
+            }
+        openUrl(url)
+        _state.value = AppUpdateState.Idle
     }
 
     actual fun resetState() {

@@ -9,13 +9,16 @@ import coil3.network.ktor3.KtorNetworkFetcherFactory
 import coil3.request.CachePolicy
 import coil3.request.crossfade
 import coil3.size.Precision
+import com.eygraber.uri.Uri
 import com.maxrave.common.AppIdentity
 import com.maxrave.common.Config
 import com.maxrave.data.di.loader.loadAllModules
+import com.maxrave.domain.data.model.intent.GenericIntent
 import com.maxrave.domain.repository.CacheRepository
 import com.maxrave.simpmusic.di.viewModelModule
 import com.maxrave.simpmusic.utils.PerformanceRuntime
 import com.maxrave.simpmusic.utils.detectHardwareProfile
+import com.maxrave.simpmusic.viewModel.SharedViewModel
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.darwin.Darwin
 import kotlinx.coroutines.CoroutineScope
@@ -25,6 +28,7 @@ import okio.Path.Companion.toPath
 import org.koin.core.context.startKoin
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
+import org.koin.mp.KoinPlatform
 import platform.Foundation.NSCachesDirectory
 import platform.Foundation.NSSearchPathForDirectoriesInDomains
 import platform.Foundation.NSUserDomainMask
@@ -68,7 +72,7 @@ fun MainViewController() =
                 loadAllModules(
                     AppIdentity(
                         applicationId = "com.maxrave.simpmusic",
-                        versionName = "2.6.84",
+                        versionName = "2.6.85",
                         platform = "iOS",
                     ),
                 )
@@ -126,3 +130,19 @@ fun MainViewController() =
         }
         App()
     }
+
+/**
+ * Called by SwiftUI `.onOpenURL` when iOS returns to SimpMusic via a custom URL scheme
+ * (`simpmusic://spotify-auth`, `simpmusic://discord-auth`, `wordbyword://lastfm-auth`,
+ * or `simpmusic://watch?v=...`).
+ */
+fun handleIncomingUrl(url: String) {
+    if (url.isBlank()) return
+    runCatching {
+        val parsed = Uri.parse(url)
+        val sharedVm = KoinPlatform.getKoin().get<SharedViewModel>()
+        sharedVm.setIntent(GenericIntent(action = "VIEW", data = parsed))
+    }.onFailure { err ->
+        println("SimpMusic iOS: handleIncomingUrl failed for $url: $err")
+    }
+}

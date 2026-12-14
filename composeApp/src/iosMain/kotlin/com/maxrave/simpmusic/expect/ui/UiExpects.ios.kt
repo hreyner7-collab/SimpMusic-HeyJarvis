@@ -10,10 +10,19 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.carousel.CarouselState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.maxrave.domain.mediaservice.handler.MediaPlayerHandler
 import com.maxrave.simpmusic.utils.PerformanceRuntime
+import org.koin.mp.KoinPlatform
+import platform.AVFAudio.AVAudioSession
+import platform.AVFAudio.outputVolume
+import platform.Foundation.NSNotificationCenter
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -69,35 +78,55 @@ actual fun rememberCastReceivers(discover: Boolean): CastReceivers =
         CastReceivers(receivers = emptyList(), connect = {}, disconnect = {})
     }
 
-actual fun createWebViewCookieManager(): WebViewCookieManager =
-    object : WebViewCookieManager {
-        override fun getCookie(url: String): String = ""
-
-        override fun removeAllCookies() {}
+@Composable
+actual fun rememberDeviceVolumeController(): DeviceVolumeController? {
+    val handler =
+        remember {
+            runCatching { KoinPlatform.getKoin().get<MediaPlayerHandler>() }.getOrNull()
+        }
+    var fraction by remember {
+        val initial =
+            runCatching {
+                val sys = AVAudioSession.sharedInstance().outputVolume
+                if (!sys.isNaN() && sys in 0f..1f) sys else (handler?.player?.volume ?: 1f)
+            }.getOrDefault(1f)
+        mutableFloatStateOf(initial)
     }
+    DisposableEffect(Unit) {
+        val observer =
+            NSNotificationCenter.defaultCenter.addObserverForName(
+                name = "AVSystemController_SystemVolumeDidChangeNotification",
+                `object` = null,
+                queue = null,
+            ) { _ ->
+                runCatching {
+                    val sys = AVAudioSession.sharedInstance().outputVolume
+                    if (!sys.isNaN() && sys in 0f..1f) {
+                        fraction = sys
+                    }
+                }
+            }
+        onDispose {
+            NSNotificationCenter.defaultCenter.removeObserver(observer)
+        }
+    }
+    return remember(handler) {
+        object : DeviceVolumeController {
+            override val volumeFraction: Float
+                get() = fraction
 
-@Composable
-actual fun PlatformWebView(
-    state: MutableState<WebViewState>,
-    initUrl: String,
-    aboveContent: @Composable (BoxScope.() -> Unit),
-    clearCookies: Boolean,
-    onPageFinished: (String) -> Unit,
-) {
-    Box { aboveContent() }
+            override fun setVolumeFraction(fraction: Float) {
+                val clamped = fraction.coerceIn(0f, 1f)
+                fractionStateSetter(clamped)
+            }
+
+            private fun fractionStateSetter(v: Float) {
+                fraction = v
+                handler?.player?.volume = v
+            }
+        }
+    }
 }
-
-@Composable
-actual fun DiscordWebView(
-    state: MutableState<WebViewState>,
-    aboveContent: @Composable (BoxScope.() -> Unit),
-    onLoginDone: (token: String) -> Unit,
-) {
-    Box { aboveContent() }
-}
-
-@Composable
-actual fun rememberDeviceVolumeController(): DeviceVolumeController? = null
 
 @Composable
 actual fun rememberSystemMultiSpeakerLauncher(): (() -> Unit)? = null

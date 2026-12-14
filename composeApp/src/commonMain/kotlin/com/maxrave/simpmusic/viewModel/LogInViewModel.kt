@@ -32,12 +32,14 @@ class LogInViewModel(
     fun saveSpotifySpdc(cookie: String): Job =
         viewModelScope.launch {
             cookie
-                .split("; ")
+                .split(";")
+                .map { it.trim() }
                 .filter { it.isNotEmpty() }
-                .associate {
-                    val (key, value) = it.split("=")
-                    key to value
-                }.let {
+                .mapNotNull { entry ->
+                    val parts = entry.split("=", limit = 2)
+                    if (parts.size == 2 && parts[0].isNotBlank()) parts[0].trim() to parts[1].trim() else null
+                }.toMap()
+                .let {
                     if (it["sp_dc"].isNullOrEmpty()) Logger.w("Auth", "Spotify: sign-in finished without an sp_dc cookie")
                     dataStoreManager.setSpdc(it["sp_dc"] ?: "")
                     dataStoreManager.setSpotifyPersonalToken("")

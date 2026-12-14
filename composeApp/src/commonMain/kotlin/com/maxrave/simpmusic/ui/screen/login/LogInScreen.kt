@@ -217,7 +217,8 @@ fun LoginScreen(
                     )
                 }
             } else {
-                // WebView for YouTube Music login, unchanged on Android.
+                var youtubeLoginCaptured by rememberSaveable { mutableStateOf(false) }
+                // WebView for YouTube Music login (Android + iOS WKWebView).
                 PlatformWebView(
                     state,
                     Config.LOG_IN_URL,
@@ -227,24 +228,40 @@ fun LoginScreen(
                     clearCookies = true,
                 ) { url ->
                     Logger.d("LogInScreen", "Current URL: $url")
-                    if (url == Config.YOUTUBE_MUSIC_MAIN_URL) {
-                        coroutineScope.launch {
-                            val success =
-                                createWebViewCookieManager()
-                                    .getCookie(url)
-                                    .takeIf {
-                                        it.isNotEmpty()
-                                    }?.let {
-                                        settingsViewModel.addAccount(it)
-                                    } ?: false
+                    val reachedYouTubeMusic =
+                        url == Config.YOUTUBE_MUSIC_MAIN_URL ||
+                            url.startsWith("https://music.youtube.com/")
+                    if (reachedYouTubeMusic && !youtubeLoginCaptured) {
+                        val cookie = createWebViewCookieManager().getCookie(url)
+                        if (cookie.contains("SAPISID=") || cookie.contains("__Secure-3PAPISID=") || cookie.contains("SID=")) {
+                            youtubeLoginCaptured = true
+                            coroutineScope.launch {
+                                val success = settingsViewModel.addAccount(cookie)
 
-                            createWebViewCookieManager().removeAllCookies()
+                                createWebViewCookieManager().removeAllCookies()
 
-                            if (success) {
-                                viewModel.makeToast(getString(Res.string.login_success))
-                                navController.navigateUp()
-                            } else {
-                                viewModel.makeToast(getString(Res.string.login_failed))
+                                if (success) {
+                                    viewModel.makeToast(getString(Res.string.login_success))
+                                    navController.navigateUp()
+                                } else {
+                                    youtubeLoginCaptured = false
+                                    viewModel.makeToast(getString(Res.string.login_failed))
+                                }
+                            }
+                        } else if (url == Config.YOUTUBE_MUSIC_MAIN_URL && cookie.isNotEmpty()) {
+                            youtubeLoginCaptured = true
+                            coroutineScope.launch {
+                                val success = settingsViewModel.addAccount(cookie)
+
+                                createWebViewCookieManager().removeAllCookies()
+
+                                if (success) {
+                                    viewModel.makeToast(getString(Res.string.login_success))
+                                    navController.navigateUp()
+                                } else {
+                                    youtubeLoginCaptured = false
+                                    viewModel.makeToast(getString(Res.string.login_failed))
+                                }
                             }
                         }
                     }

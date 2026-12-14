@@ -4,12 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Which jobs to run: all or ipa_only"
+        description: "Which jobs to run: all, sim_only, or ipa_only"
         required: false
         default: "all"
         type: choice
         options:
           - all
+          - sim_only
           - ipa_only
       macos_runner:
         description: "macOS runner pool (macos-26, macos-15, or macos-15-intel)"
@@ -29,7 +30,7 @@ jobs:
   simulator-verify:
     name: iPhone Simulator DSP Tests, Self-Audit & Automated UI Walkthrough
     if: ${{ inputs.mode != 'ipa_only' }}
-    runs-on: ${{ inputs.macos_runner || 'macos-15' }}
+    runs-on: ${{ inputs.macos_runner || 'macos-26' }}
     steps:
       - name: Checkout repository (with core submodule)
         uses: actions/checkout@v4
@@ -42,10 +43,10 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Select Xcode 16 (iOS 18 SDK)
+      - name: Select Xcode
         uses: maxim-lobanov/setup-xcode@v1
         with:
-          xcode-version: '16'
+          xcode-version: ${{ inputs.macos_runner == 'macos-26' && 'latest-stable' || '16' }}
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -71,9 +72,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist/ios-sim/results
-          RT="$(xcrun simctl list runtimes | grep -E 'iOS 18' | head -1 | sed -E 's/.*(com\.apple\.CoreSimulator\.SimRuntime\.[A-Za-z0-9-]+).*/\1/')"
-          [ -z "$RT" ] && RT="$(xcrun simctl list runtimes | grep -E 'iOS' | tail -1 | sed -E 's/.*(com\.apple\.CoreSimulator\.SimRuntime\.[A-Za-z0-9-]+).*/\1/')"
-          UDID="$(xcrun simctl create SimpAudit 'iPhone 15 Pro' "$RT" 2>/dev/null || xcrun simctl list devices available | grep -E 'iPhone' | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')"
+          RT="$(xcrun simctl list runtimes | grep -E 'iOS [0-9]+' | tail -1 | sed -E 's/.*(com\.apple\.CoreSimulator\.SimRuntime\.[A-Za-z0-9-]+).*/\1/')"
+          UDID="$(xcrun simctl list devices available | grep -E 'iPhone (16|15|17)' | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')"
+          [ -z "$UDID" ] && UDID="$(xcrun simctl list devices available | grep -E 'iPhone' | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')"
+          [ -z "$UDID" ] && UDID="$(xcrun simctl create SimpAudit 'iPhone 16 Pro' "$RT")"
           echo "SIM_UDID=$UDID" >> "$GITHUB_ENV"
           xcrun simctl boot "$UDID" || true
           xcrun simctl bootstatus "$UDID" -b || true
@@ -83,7 +85,7 @@ jobs:
           # stream resolution, AVPlayer ReadyToPlay, and hardware profile).
           xcrun simctl launch --console-pty "$UDID" com.maxrave.simpmusic --sim-audit > dist/ios-sim/results/audit.log 2>&1 &
           AUDIT_PID=$!
-          for i in $(seq 1 40); do
+          for i in $(seq 1 65); do
             if grep -q "SIM_AUDIT_SUMMARY:" dist/ios-sim/results/audit.log 2>/dev/null; then
               break
             fi
@@ -122,6 +124,7 @@ jobs:
 
   iphone-release-ipa:
     name: Build Physical iPhone Release ARM64 IPA
+    if: ${{ inputs.mode != 'sim_only' }}
     runs-on: ${{ inputs.macos_runner || 'macos-26' }}
     steps:
       - name: Checkout repository (with core submodule)

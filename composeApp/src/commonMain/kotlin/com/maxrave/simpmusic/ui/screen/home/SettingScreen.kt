@@ -769,50 +769,52 @@ fun SettingScreen(
                 )
                 // Above every section, and inside item 0 rather than an item of its own, for the
                 // glow reason above.
-                SettingGroup(
-                    title = stringResource(Res.string.login_sync_section),
-                    modifier = Modifier.onSizeChanged { devicesGroupHeightPx = it.height },
-                ) {
-                    val syncPeer = librarySyncState.peers.firstOrNull()
-                    SettingItem(
-                        title =
-                            stringResource(
-                                if (getPlatform() == Platform.Android) Res.string.login_sync_android_title else Res.string.login_sync_desktop_title,
-                            ),
-                        subtitle =
-                            when {
-                                getPlatform() != Platform.Android -> stringResource(Res.string.login_sync_desktop_description)
-                                syncPeer != null -> stringResource(Res.string.library_sync_send_logins_paired, syncPeer.name)
-                                else -> stringResource(Res.string.login_sync_android_description)
-                            },
-                        onClick = { showLoginSyncDialog = true },
-                    )
-                    SettingItem(
-                        title = stringResource(Res.string.library_sync_title),
-                        subtitle =
-                            when {
-                                librarySyncState.problem == LibrarySyncProblem.WINDOWS_PUBLIC_NETWORK -> {
-                                    stringResource(Res.string.library_sync_windows_public)
-                                }
+                if (getPlatform() != Platform.iOS) {
+                    SettingGroup(
+                        title = stringResource(Res.string.login_sync_section),
+                        modifier = Modifier.onSizeChanged { devicesGroupHeightPx = it.height },
+                    ) {
+                        val syncPeer = librarySyncState.peers.firstOrNull()
+                        SettingItem(
+                            title =
+                                stringResource(
+                                    if (getPlatform() == Platform.Android) Res.string.login_sync_android_title else Res.string.login_sync_desktop_title,
+                                ),
+                            subtitle =
+                                when {
+                                    getPlatform() != Platform.Android -> stringResource(Res.string.login_sync_desktop_description)
+                                    syncPeer != null -> stringResource(Res.string.library_sync_send_logins_paired, syncPeer.name)
+                                    else -> stringResource(Res.string.login_sync_android_description)
+                                },
+                            onClick = { showLoginSyncDialog = true },
+                        )
+                        SettingItem(
+                            title = stringResource(Res.string.library_sync_title),
+                            subtitle =
+                                when {
+                                    librarySyncState.problem == LibrarySyncProblem.WINDOWS_PUBLIC_NETWORK -> {
+                                        stringResource(Res.string.library_sync_windows_public)
+                                    }
 
-                                syncPeer == null -> {
-                                    stringResource(
-                                        if (getPlatform() == Platform.Android) {
-                                            Res.string.library_sync_not_paired_android
-                                        } else {
-                                            Res.string.library_sync_not_paired_desktop
-                                        },
-                                    )
-                                }
+                                    syncPeer == null -> {
+                                        stringResource(
+                                            if (getPlatform() == Platform.Android) {
+                                                Res.string.library_sync_not_paired_android
+                                            } else {
+                                                Res.string.library_sync_not_paired_desktop
+                                            },
+                                        )
+                                    }
 
-                                else -> {
-                                    val names = librarySyncState.peers.joinToString { it.name }
-                                    librarySyncState.lastSyncAt?.let { stringResource(Res.string.library_sync_peer_synced, names, syncedAgo(it)) }
-                                        ?: stringResource(Res.string.library_sync_peer_not_synced, names)
-                                }
-                            },
-                        onClick = { showLibrarySyncDialog = true },
-                    )
+                                    else -> {
+                                        val names = librarySyncState.peers.joinToString { it.name }
+                                        librarySyncState.lastSyncAt?.let { stringResource(Res.string.library_sync_peer_synced, names, syncedAgo(it)) }
+                                            ?: stringResource(Res.string.library_sync_peer_not_synced, names)
+                                    }
+                                },
+                            onClick = { showLibrarySyncDialog = true },
+                        )
+                    }
                 }
                 SettingGroup(title = stringResource(Res.string.user_interface)) {
                     val themeModeLabels =
@@ -1641,7 +1643,7 @@ fun SettingScreen(
                         )
                     },
                 )
-                if (getPlatform() != Platform.Android) {
+                if (getPlatform() == Platform.Desktop) {
                     val rendererLabel = rendererOverride.ifBlank { "Auto" }
                     SettingItem(
                         title = "Graphics Renderer",
@@ -1717,7 +1719,7 @@ fun SettingScreen(
                 }
             }
         }
-        if (getPlatform() != Platform.Android) {
+        if (getPlatform() == Platform.Desktop) {
             item(key = "hey_jarvis") {
                 val jarvisRunning by JarvisController.running.collectAsStateWithLifecycle()
                 val jarvisDiag by JarvisController.diagnostics.collectAsStateWithLifecycle()
