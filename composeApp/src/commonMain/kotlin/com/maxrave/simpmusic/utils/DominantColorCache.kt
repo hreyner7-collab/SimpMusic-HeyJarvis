@@ -2,27 +2,25 @@ package com.maxrave.simpmusic.utils
 
 import androidx.compose.ui.graphics.Color
 import io.ktor.client.HttpClient
-import io.ktor.client.engine.cio.CIO
 import io.ktor.client.request.get
 import io.ktor.client.statement.readRawBytes
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+internal expect fun createDominantColorHttpClient(): HttpClient
+
+internal expect fun dominantColorMaxCacheEntries(): Int
+
 /**
- * Shared CIO HTTP client + bounded in-memory caches so composables (HomeScreen, BrowseScreen,
+ * Shared HTTP client + bounded in-memory caches so composables (HomeScreen, BrowseScreen,
  * MixForYouScreen, WrappedScreen, ShareTasteSheet, AmbientThemeGlow) don't allocate and tear
- * down separate Ktor CIO thread/connection pools on every recomposition or screen visit.
+ * down separate connection pools on every recomposition or screen visit.
  */
 object DominantColorCache {
-    private const val MAX_ENTRIES = 128
+    private val maxEntries: Int by lazy { dominantColorMaxCacheEntries() }
 
     val httpClient: HttpClient by lazy {
-        HttpClient(CIO) {
-            engine {
-                maxConnectionsCount = 32
-                requestTimeout = 15_000
-            }
-        }
+        createDominantColorHttpClient()
     }
 
     private val mutex = Mutex()
@@ -41,7 +39,7 @@ object DominantColorCache {
         // Skip caching oversized images to avoid retaining megabytes in heap on low-RAM hardware.
         if (fetched.size <= 512 * 1024) {
             mutex.withLock {
-                if (byteCache.size >= MAX_ENTRIES) {
+                if (byteCache.size >= maxEntries) {
                     val oldestKey = byteCache.entries.firstOrNull()?.key
                     if (oldestKey != null) byteCache.remove(oldestKey)
                 }
@@ -62,7 +60,7 @@ object DominantColorCache {
     ) {
         if (url.isBlank()) return
         mutex.withLock {
-            if (colorCache.size >= MAX_ENTRIES) {
+            if (colorCache.size >= maxEntries) {
                 val oldestKey = colorCache.entries.firstOrNull()?.key
                 if (oldestKey != null) colorCache.remove(oldestKey)
             }

@@ -60,8 +60,9 @@ build_simulator() {
   echo "=== [Simulator] Compiling ComposeApp.framework (iosSimulatorArm64 Debug) & Resources ==="
   ./gradlew :composeApp:linkDebugFrameworkIosSimulatorArm64 :composeApp:iosSimulatorArm64AggregateResources --no-daemon --no-configuration-cache \
     -Pkotlin.native.cacheKind=none \
-    -Dorg.gradle.jvmargs="-Xmx8g -XX:MaxMetaspaceSize=1g" \
-    -Pkotlin.native.jvmArgs="-Xmx8g" \
+    -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1g" \
+    -Pkotlin.native.jvmArgs="-Xmx5g" \
+    --max-workers=2 \
     --console=plain
 
   local sim_fw="composeApp/build/bin/iosSimulatorArm64/debugFramework"
@@ -103,8 +104,9 @@ build_ipa() {
   echo "=== [iPhone Release] Compiling ComposeApp.framework (iosArm64 Release) & Resources ==="
   ./gradlew :composeApp:linkReleaseFrameworkIosArm64 :composeApp:iosArm64AggregateResources --no-daemon --no-configuration-cache \
     -Pkotlin.native.cacheKind=none \
-    -Dorg.gradle.jvmargs="-Xmx8g -XX:MaxMetaspaceSize=1g" \
-    -Pkotlin.native.jvmArgs="-Xmx8g" \
+    -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1g" \
+    -Pkotlin.native.jvmArgs="-Xmx5g" \
+    --max-workers=2 \
     --console=plain
 
   local dev_fw="composeApp/build/bin/iosArm64/releaseFramework"

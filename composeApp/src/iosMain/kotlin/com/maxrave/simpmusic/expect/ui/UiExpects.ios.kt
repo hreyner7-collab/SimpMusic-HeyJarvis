@@ -10,8 +10,10 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.carousel.CarouselState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.remember
+import com.maxrave.simpmusic.utils.PerformanceRuntime
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -146,10 +148,14 @@ actual suspend fun persistPickedImage(
     }.getOrNull()
 
 @Composable
-actual fun JerrySettingsSheet(onDismiss: () -> Unit) {}
+actual fun JerrySettingsSheet(onDismiss: () -> Unit) {
+    LaunchedEffect(Unit) { onDismiss() }
+}
 
 @Composable
-actual fun LibrarySyncDialog(onDismiss: () -> Unit) {}
+actual fun LibrarySyncDialog(onDismiss: () -> Unit) {
+    LaunchedEffect(Unit) { onDismiss() }
+}
 
 actual fun restartAfterSyncedSettings() {}
 
@@ -162,7 +168,9 @@ actual fun rememberLocalNetworkPermission(): LocalNetworkPermissionRequester =
     }
 
 @Composable
-actual fun LoginSyncDialog(onDismiss: () -> Unit) {}
+actual fun LoginSyncDialog(onDismiss: () -> Unit) {
+    LaunchedEffect(Unit) { onDismiss() }
+}
 
 @Composable
 actual fun MediaPlayerView(
@@ -218,7 +226,7 @@ internal actual fun PlatformBackHandler(
     onBack: () -> Unit,
 ) {}
 
-actual fun isLyricsBlurSupported(): Boolean = true
+actual fun isLyricsBlurSupported(): Boolean = PerformanceRuntime.current.enableLyricsBlur
 
 @Composable
 actual fun platformDynamicColorScheme(isDark: Boolean): ColorScheme? = null

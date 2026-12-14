@@ -753,7 +753,7 @@ fun App(
                     Modifier
                         .fillMaxSize()
                         .then(
-                            if (isLiquidGlassEnabled == TRUE && !isTablet) {
+                            if (isLiquidGlassEnabled == TRUE && !isTablet && getPlatform() != Platform.iOS) {
                                 Modifier.layerBackdrop(backdrop)
                             } else {
                                 Modifier
@@ -830,7 +830,7 @@ fun App(
                                     .then(
                                         // The Desktop capsule player's glass refracts this. Off, the capsule
                                         // draws flat and nothing reads the recording, so skip it.
-                                        if (isLiquidGlassEnabled == TRUE && isDesktopShell && isTablet && !isInFullscreen) {
+                                        if (isLiquidGlassEnabled == TRUE && isDesktopShell && isTablet && !isInFullscreen && getPlatform() != Platform.iOS) {
                                             Modifier.layerBackdrop(backdrop)
                                         } else {
                                             Modifier
@@ -884,7 +884,7 @@ fun App(
                                             .then(
                                                 // Tablets record the capsule's source here; Desktop records it on
                                                 // the Row above, which takes in the sidebar as well.
-                                                if (isLiquidGlassEnabled == TRUE && !isDesktopShell && isTablet && !isInFullscreen) {
+                                                if (isLiquidGlassEnabled == TRUE && !isDesktopShell && isTablet && !isInFullscreen && getPlatform() != Platform.iOS) {
                                                     Modifier.layerBackdrop(backdrop)
                                                 } else {
                                                     Modifier

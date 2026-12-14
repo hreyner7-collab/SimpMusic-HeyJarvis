@@ -17,9 +17,9 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>2.6.83</string>
+    <string>2.6.84</string>
     <key>CFBundleVersion</key>
-    <string>140</string>
+    <string>141</string>
     <key>CFBundleSupportedPlatforms</key>
     <array>
         <string>iPhoneOS</string>

@@ -1,17 +1,33 @@
 package com.maxrave.simpmusic
 
 import androidx.compose.ui.window.ComposeUIViewController
+import coil3.ImageLoader
+import coil3.compose.setSingletonImageLoaderFactory
+import coil3.disk.DiskCache
+import coil3.memory.MemoryCache
+import coil3.network.ktor3.KtorNetworkFetcherFactory
+import coil3.request.CachePolicy
+import coil3.request.crossfade
+import coil3.size.Precision
 import com.maxrave.common.AppIdentity
 import com.maxrave.common.Config
 import com.maxrave.data.di.loader.loadAllModules
 import com.maxrave.domain.repository.CacheRepository
 import com.maxrave.simpmusic.di.viewModelModule
+import com.maxrave.simpmusic.utils.PerformanceRuntime
+import com.maxrave.simpmusic.utils.detectHardwareProfile
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.darwin.Darwin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import okio.Path.Companion.toPath
 import org.koin.core.context.startKoin
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
+import platform.Foundation.NSCachesDirectory
+import platform.Foundation.NSSearchPathForDirectoriesInDomains
+import platform.Foundation.NSUserDomainMask
 
 private var koinStarted = false
 
@@ -52,11 +68,61 @@ fun MainViewController() =
                 loadAllModules(
                     AppIdentity(
                         applicationId = "com.maxrave.simpmusic",
-                        versionName = "2.6.83",
+                        versionName = "2.6.84",
                         platform = "iOS",
                     ),
                 )
             }.onFailure { println("SimpMusic iOS: loadAllModules failed: $it\n${it.stackTraceToString()}") }
+            maybeRunSimulatorSelfAudit()
+        }
+        // Force Coil3 onto Apple's native Darwin (NSURLSession) engine instead of Ktor CIO
+        // (which fails TLS image requests on iOS) and bound memory/disk caches tightly for
+        // older 4 GB RAM iPhones like iPhone 11 so album art loads fast without Jetsam OOM.
+        val hardware = detectHardwareProfile()
+        val perfSettings = PerformanceRuntime.current
+        setSingletonImageLoaderFactory { context ->
+            val cachesDir =
+                (
+                    NSSearchPathForDirectoriesInDomains(
+                        NSCachesDirectory,
+                        NSUserDomainMask,
+                        true,
+                    ).firstOrNull() as? String
+                ) ?: "/tmp"
+            val diskCachePath = "$cachesDir/simpmusic_image_cache".toPath()
+            val memoryMaxBytes = if (hardware.isLowEndHardware) 32L * 1024 * 1024 else 64L * 1024 * 1024
+            ImageLoader
+                .Builder(context)
+                .components {
+                    add(
+                        KtorNetworkFetcherFactory(
+                            httpClient = {
+                                HttpClient(Darwin) {
+                                    engine {
+                                        configureRequest {
+                                            setAllowsCellularAccess(true)
+                                        }
+                                    }
+                                }
+                            },
+                        ),
+                    )
+                }.memoryCache {
+                    MemoryCache
+                        .Builder()
+                        .maxSizeBytes(memoryMaxBytes)
+                        .build()
+                }.diskCachePolicy(CachePolicy.ENABLED)
+                .networkCachePolicy(CachePolicy.ENABLED)
+                .diskCache {
+                    DiskCache
+                        .Builder()
+                        .directory(diskCachePath)
+                        .maxSizeBytes(80L * 1024 * 1024)
+                        .build()
+                }.precision(Precision.INEXACT)
+                .crossfade(!perfSettings.reduceAnimations)
+                .build()
         }
         App()
     }

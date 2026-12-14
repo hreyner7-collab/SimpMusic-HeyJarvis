@@ -659,21 +659,16 @@ fun SettingScreen(
     val hazeState =
         rememberHazeState()
 
-    val checkForUpdateSubtitle by remember {
-        derivedStateOf {
-            if (isCheckingUpdate) {
-                return@derivedStateOf runBlocking { getString(Res.string.checking) }
-            } else {
-                val lastCheckLong = lastCheckUpdate?.toLong() ?: 0L
-                return@derivedStateOf runBlocking {
-                    getString(
-                        Res.string.last_checked_at,
-                        platformFormatEpochMillis(lastCheckLong),
-                    )
-                }
-            }
+    val checkForUpdateSubtitle =
+        if (isCheckingUpdate) {
+            stringResource(Res.string.checking)
+        } else {
+            val lastCheckLong = lastCheckUpdate?.toLongOrNull() ?: 0L
+            stringResource(
+                Res.string.last_checked_at,
+                platformFormatEpochMillis(lastCheckLong),
+            )
         }
-    }
     var showYouTubeAccountDialog by rememberSaveable {
         mutableStateOf(false)
     }
