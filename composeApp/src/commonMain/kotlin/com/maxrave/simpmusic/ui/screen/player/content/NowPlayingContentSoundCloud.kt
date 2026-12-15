@@ -737,13 +737,7 @@ private fun NowPlayingSoundCloudLayout(
 @Composable
 private fun SoundCloudPlaybackStatus(state: NowPlayingContentState) = LeftToRight {
     val colors = MaterialTheme.colorScheme
-    val transition = rememberInfiniteTransition(label = "soundCloudCrossfadeSweep")
-    val sweep by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(animation = tween(3200, easing = LinearEasing), repeatMode = RepeatMode.Restart),
-        label = "soundCloudSweepHead",
-    )
+    val reduceAnimations = com.maxrave.simpmusic.utils.LocalPerformanceSettings.current.reduceAnimations
     Crossfade(
         targetState = state.timelineState.isCrossfading to state.audioQualityLabel,
         animationSpec = tween(300),
@@ -753,22 +747,43 @@ private fun SoundCloudPlaybackStatus(state: NowPlayingContentState) = LeftToRigh
     ) { (crossfading, quality) ->
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             if (crossfading) {
+                val sweep =
+                    if (!reduceAnimations) {
+                        val transition = rememberInfiniteTransition(label = "soundCloudCrossfadeSweep")
+                        val animated by transition.animateFloat(
+                            initialValue = 0f,
+                            targetValue = 1f,
+                            animationSpec =
+                                infiniteRepeatable(
+                                    animation = tween(3200, easing = LinearEasing),
+                                    repeatMode = RepeatMode.Restart,
+                                ),
+                            label = "soundCloudSweepHead",
+                        )
+                        animated
+                    } else {
+                        0f
+                    }
                 val span = 140f
                 val head = sweep * (span * 3f) - span
                 Text(
                     text = stringResource(Res.string.crossfading),
                     style =
-                        typo().labelSmall.copy(
-                            brush =
-                                Brush.horizontalGradient(
-                                    0f to colors.onSurface.copy(alpha = 0.45f),
-                                    0.5f to Color.White,
-                                    1f to colors.onSurface.copy(alpha = 0.45f),
-                                    startX = head,
-                                    endX = head + span,
-                                    tileMode = TileMode.Clamp,
-                                ),
-                        ),
+                        if (!reduceAnimations) {
+                            typo().labelSmall.copy(
+                                brush =
+                                    Brush.horizontalGradient(
+                                        0f to colors.onSurface.copy(alpha = 0.45f),
+                                        0.5f to Color.White,
+                                        1f to colors.onSurface.copy(alpha = 0.45f),
+                                        startX = head,
+                                        endX = head + span,
+                                        tileMode = TileMode.Clamp,
+                                    ),
+                            )
+                        } else {
+                            typo().labelSmall
+                        },
                     maxLines = 1,
                 )
             } else if (quality != null) {

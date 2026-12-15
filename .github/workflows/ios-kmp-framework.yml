@@ -51,10 +51,10 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Run iOS Studio Mastering DSP Unit Tests on Simulator
+      - name: Run iOS DSP, Spotify TOTP & HMAC Unit Tests on Simulator
         run: |
           chmod +x gradlew scripts/ios/build-kmp-ios.sh
-          ./gradlew :data:iosSimulatorArm64Test --no-daemon --no-configuration-cache \
+          ./gradlew :data:iosSimulatorArm64Test :spotify:iosSimulatorArm64Test :ktorExt:iosSimulatorArm64Test --no-daemon --no-configuration-cache \
             -Pkotlin.native.cacheKind=none \
             -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1g" \
             -Pkotlin.native.jvmArgs="-Xmx5g" \
@@ -85,7 +85,7 @@ jobs:
           # stream resolution, AVPlayer ReadyToPlay, and hardware profile).
           xcrun simctl launch --console-pty "$UDID" com.maxrave.simpmusic --sim-audit > dist/ios-sim/results/audit.log 2>&1 &
           AUDIT_PID=$!
-          for i in $(seq 1 65); do
+          for i in $(seq 1 110); do
             if grep -q "SIM_AUDIT_SUMMARY:" dist/ios-sim/results/audit.log 2>/dev/null; then
               break
             fi

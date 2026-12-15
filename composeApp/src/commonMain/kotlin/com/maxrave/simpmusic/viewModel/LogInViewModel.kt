@@ -40,8 +40,12 @@ class LogInViewModel(
                     if (parts.size == 2 && parts[0].isNotBlank()) parts[0].trim() to parts[1].trim() else null
                 }.toMap()
                 .let {
-                    if (it["sp_dc"].isNullOrEmpty()) Logger.w("Auth", "Spotify: sign-in finished without an sp_dc cookie")
-                    dataStoreManager.setSpdc(it["sp_dc"] ?: "")
+                    val spdc = it["sp_dc"].orEmpty().trim()
+                    if (spdc.isEmpty()) {
+                        Logger.w("Auth", "Spotify: sign-in finished without an sp_dc cookie; ignoring empty capture")
+                        return@let
+                    }
+                    dataStoreManager.setSpdc(spdc)
                     dataStoreManager.setSpotifyPersonalToken("")
                     dataStoreManager.setSpotifyPersonalTokenExpires(0L)
                     _spotifyStatus.value = true

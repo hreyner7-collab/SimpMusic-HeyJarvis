@@ -32,7 +32,12 @@ import platform.WebKit.WKWebView
 import platform.WebKit.WKWebViewConfiguration
 import platform.WebKit.WKWebsiteDataStore
 import platform.WebKit.WKWindowFeatures
+import platform.darwin.DISPATCH_TIME_NOW
+import platform.darwin.NSEC_PER_MSEC
 import platform.darwin.NSObject
+import platform.darwin.dispatch_after
+import platform.darwin.dispatch_get_main_queue
+import platform.darwin.dispatch_time
 
 /**
  * Mobile Safari UA (without WKWebView tokens) so Google ServiceLogin and Spotify accounts
@@ -58,8 +63,13 @@ internal object IosWebViewCookieCache {
     private var snapshot: List<CachedIosCookie> = emptyList()
 
     fun updateFromNsCookies(cookies: List<*>?) {
+        val merged = mutableListOf<Any?>()
+        if (cookies != null) merged.addAll(cookies)
+        NSHTTPCookieStorage.sharedHTTPCookieStorage.cookies?.let { shared ->
+            merged.addAll(shared)
+        }
         val parsed =
-            cookies.orEmpty().mapNotNull { raw ->
+            merged.mapNotNull { raw ->
                 val c = raw as? NSHTTPCookie ?: return@mapNotNull null
                 val name = c.name
                 val value = c.value
@@ -74,6 +84,8 @@ internal object IosWebViewCookieCache {
             }
         snapshot = parsed
     }
+
+    fun hasCookieNamed(name: String): Boolean = snapshot.any { it.name == name && it.value.isNotBlank() }
 
     fun clear() {
         snapshot = emptyList()
@@ -197,6 +209,7 @@ private class IosLoginWebViewDelegate(
     private fun syncCookiesAndNotify(
         webView: WKWebView,
         triggerCallback: Boolean,
+        retryAttempt: Int = 0,
     ) {
         val currentUrl = webView.URL?.absoluteString.orEmpty()
         webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies ->
@@ -205,6 +218,30 @@ private class IosLoginWebViewDelegate(
                 state.value = WebViewState.Finished
                 if (currentUrl.isNotEmpty()) {
                     getOnPageFinished().invoke(currentUrl)
+                }
+                // WebKit occasionally flushes HTTPOnly `sp_dc` cookies asynchronously a few hundred ms
+                // after accounts.spotify.com/.../status finishes loading. Retry briefly until `sp_dc`
+                // arrives so Spotify Web Login never misses the session cookie.
+                val isSpotifyPostAuth =
+                    currentUrl.contains("accounts.spotify.com", ignoreCase = true) &&
+                        currentUrl.contains("/status", ignoreCase = true) ||
+                        currentUrl.startsWith("https://open.spotify.com/", ignoreCase = true)
+                if (isSpotifyPostAuth && !IosWebViewCookieCache.hasCookieNamed("sp_dc") && retryAttempt < 3) {
+                    val delayMs =
+                        when (retryAttempt) {
+                            0 -> 400L
+                            1 -> 1200L
+                            else -> 2500L
+                        }
+                    val targetUrl = currentUrl
+                    dispatch_after(
+                        dispatch_time(DISPATCH_TIME_NOW, delayMs * NSEC_PER_MSEC.toLong()),
+                        dispatch_get_main_queue(),
+                    ) {
+                        if (webView.navigationDelegate != null && webView.URL?.absoluteString == targetUrl) {
+                            syncCookiesAndNotify(webView, triggerCallback = true, retryAttempt = retryAttempt + 1)
+                        }
+                    }
                 }
                 val discordCb = getOnDiscordToken?.invoke()
                 if (discordCb != null && currentUrl.contains("discord.com/channels")) {

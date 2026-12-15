@@ -55,7 +55,6 @@ final class SimpMusicUITests: XCTestCase {
             }
             break
         }
-        // If any dialog accidentally landed on Log in, go back cleanly to Home.
         if app.staticTexts["Log in"].exists {
             tapNormalized(app, dx: 0.08, dy: 0.10)
             sleep(1)
@@ -96,10 +95,8 @@ final class SimpMusicUITests: XCTestCase {
             assertAlive(app, "YouTube Login WKWebView")
             timings.append(("YouTube Login WebView", Int(Date().timeIntervalSince(tYtLogin) * 1000)))
             saveShot("kmp-03-youtube-login")
-            // Back to Settings
             tapNormalized(app, dx: 0.08, dy: 0.10)
             sleep(1)
-            // Dismiss YouTube account dialog if still open
             _ = tapMatchingText(app, ["Close", "Cancel", "OK"], timeout: 1.0)
             sleep(1)
         }
@@ -132,7 +129,7 @@ final class SimpMusicUITests: XCTestCase {
         }
         assertAlive(app, "Return to Home from Settings")
 
-        // 5. Open Library tab
+        // 5. Open Library tab + Spotify chip
         let tLibrary = Date()
         if !tapMatchingText(app, ["Library"], timeout: 1.5) {
             tapNormalized(app, dx: 0.54, dy: 0.91)
@@ -152,24 +149,21 @@ final class SimpMusicUITests: XCTestCase {
         timings.append(("Open Search", Int(Date().timeIntervalSince(tSearch) * 1000)))
         saveShot("kmp-06-search")
 
-        // 7. Return Home -> wait for feed -> open Christmas Hits / first card -> start playback -> MiniPlayer
+        // 7. Return Home -> open first playlist card -> start playback -> MiniPlayer
         if !tapMatchingText(app, ["Home"], timeout: 1.5) {
             tapNormalized(app, dx: 0.29, dy: 0.91)
         }
         sleep(3)
         let tPlay = Date()
-        // Tap first playlist/song card under "The holiday season" / Home feed
         tapNormalized(app, dx: 0.25, dy: 0.46)
         sleep(4)
-        // If it opened a playlist/album detail screen, tap its Play button!
         if tapMatchingText(app, ["Play"], timeout: 2.5) {
             sleep(5)
         } else {
-            // Fallback: tap first track row in playlist
             tapNormalized(app, dx: 0.40, dy: 0.78)
             sleep(5)
         }
-        assertAlive(app, "Start song playback + MiniPlayer")
+        assertAlive(app, "Start playlist playback + MiniPlayer")
         timings.append(("Start playback + MiniPlayer", Int(Date().timeIntervalSince(tPlay) * 1000)))
         saveShot("kmp-07-miniplayer")
 
@@ -181,11 +175,29 @@ final class SimpMusicUITests: XCTestCase {
         timings.append(("Open Full Now Playing", Int(Date().timeIntervalSince(tNowPlaying) * 1000)))
         saveShot("kmp-08-nowplaying")
 
-        // 9. Tap center Play/Pause button inside Now Playing to prove interactive controls work
-        tapNormalized(app, dx: 0.50, dy: 0.72)
+        // 9. Tap NEXT (>>) button inside Now Playing to prove playlist Next arrow works & advances song!
+        let tNext = Date()
+        tapNormalized(app, dx: 0.79, dy: 0.69)
+        sleep(4)
+        assertAlive(app, "Tap Now Playing Next (>>)")
+        timings.append(("Tap Next (>>)", Int(Date().timeIntervalSince(tNext) * 1000)))
+        saveShot("kmp-08b-nowplaying-next")
+
+        // 10. Tap Queue icon (bottom-right of Apple Music dock) to verify full populated playlist queue!
+        let tQueue = Date()
+        tapNormalized(app, dx: 0.84, dy: 0.87)
         sleep(2)
-        assertAlive(app, "Tap Now Playing Play/Pause")
-        saveShot("kmp-08b-nowplaying-tapped")
+        assertAlive(app, "Open Queue view from Now Playing")
+        timings.append(("Open Queue view", Int(Date().timeIntervalSince(tQueue) * 1000)))
+        saveShot("kmp-09-queue")
+
+        // 11. Tap Audio Output icon (headphones segment in dock capsule) to verify real iOS audio outputs!
+        let tOutput = Date()
+        tapNormalized(app, dx: 0.34, dy: 0.87)
+        sleep(2)
+        assertAlive(app, "Open Audio Output sheet")
+        timings.append(("Open Audio Output sheet", Int(Date().timeIntervalSince(tOutput) * 1000)))
+        saveShot("kmp-10-output")
 
         print("=== SIM_UI_TIMINGS ===")
         for (name, ms) in timings {

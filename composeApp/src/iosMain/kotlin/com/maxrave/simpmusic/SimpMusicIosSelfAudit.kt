@@ -5,9 +5,19 @@ import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import com.maxrave.common.Config
+import com.maxrave.data.runIosSpotifyAuthSelfAudit
 import com.maxrave.domain.data.entities.SongEntity
+import com.maxrave.domain.data.model.browse.album.Track
+import com.maxrave.domain.data.model.searchResult.songs.Album
+import com.maxrave.domain.data.model.searchResult.songs.Artist
+import com.maxrave.domain.data.model.searchResult.songs.Thumbnail
+import com.maxrave.domain.data.player.GenericPlaybackParameters
 import com.maxrave.domain.manager.DataStoreManager
 import com.maxrave.domain.mediaservice.handler.MediaPlayerHandler
+import com.maxrave.domain.mediaservice.handler.PlayerEvent
+import com.maxrave.domain.mediaservice.handler.PlaylistType
+import com.maxrave.domain.mediaservice.handler.QueueData
+import com.maxrave.domain.mediaservice.handler.RepeatState
 import com.maxrave.domain.repository.SongRepository
 import com.maxrave.domain.repository.StreamRepository
 import com.maxrave.simpmusic.expect.ui.IOS_SAFARI_LOGIN_UA
@@ -159,10 +169,33 @@ private suspend fun probeLoginWebView(
             } ?: (false to "$label timed out after 18s (url=${wv.URL?.absoluteString})")
         wv.stopLoading()
         wv.navigationDelegate = null
-        // Keep delegate alive until after await completes.
         if (delegate.hashCode() == 0) println("")
         res
     }
+
+private fun syntheticTrack(
+    id: String,
+    title: String,
+    artist: String,
+    durationSec: Int = 200,
+): Track =
+    Track(
+        album = Album(id = "ALB_$id", name = "Audit Album"),
+        artists = listOf(Artist(id = "ART_$id", name = artist)),
+        duration = "3:20",
+        durationSeconds = durationSec,
+        isAvailable = true,
+        isExplicit = false,
+        likeStatus = "INDIFFERENT",
+        thumbnails = listOf(Thumbnail(height = 544, url = "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", width = 544)),
+        title = title,
+        videoId = id,
+        videoType = "SONG",
+        category = "Song",
+        feedbackTokens = null,
+        resultType = "Song",
+        year = "2024",
+    )
 
 /**
  * Automated Simulator verification harness. Only activates when launched with `--sim-audit`
@@ -178,7 +211,7 @@ internal fun maybeRunSimulatorSelfAudit() {
         delay(1_500L)
         val failures = mutableListOf<String>()
         val clock = TimeSource.Monotonic
-        println("SIM_AUDIT: === STARTING AUTOMATED iOS AUDIT ===")
+        println("SIM_AUDIT: === STARTING AUTOMATED iOS AUDIT (v2.6.86) ===")
 
         // 1. Hardware & performance profile check
         val hw = detectHardwareProfile()
@@ -254,27 +287,186 @@ internal fun maybeRunSimulatorSelfAudit() {
             failures.add("SpotifyWebView:$spDetail")
         }
 
-        // 5. Spotify cookie parsing with '=' inside value (must not crash or truncate!)
+        // 5. Spotify cookie parsing (valid sp_dc with '=' AND rejection of empty sp_dc)
         val dataStore = koin.get<DataStoreManager>()
         val parseCheck =
             runCatching {
                 val loginVm = koin.get<LogInViewModel>()
-                val job = loginVm.saveSpotifySpdc("foo=a=b; sp_dc=AQD_test_val==; bad_segment; sp_key=xyz")
-                job.join()
+                // Empty/missing sp_dc must be rejected without setting spotifyStatus=true
+                val emptyJob = loginVm.saveSpotifySpdc("sp_t=abc123; sp_key=xyz")
+                emptyJob.join()
+                val rejectedEmpty = !loginVm.spotifyStatus.value
+
+                // Valid sp_dc containing '=' must save cleanly and set spotifyStatus=true
+                val validJob = loginVm.saveSpotifySpdc("foo=a=b; sp_dc=AQD_test_val==; bad_segment; sp_key=xyz")
+                validJob.join()
                 val stored = dataStore.spdc.firstOrNull().orEmpty()
-                // Clean up synthetic test token right after verifying
+                val acceptedValid = loginVm.spotifyStatus.value && stored == "AQD_test_val=="
+
+                // Clean up synthetic test token
                 dataStore.setSpdc("")
-                stored == "AQD_test_val=="
+                rejectedEmpty && acceptedValid
             }
         if (parseCheck.getOrDefault(false)) {
-            println("SIM_AUDIT: [PASS] Spotify sp_dc cookie parser handles '=' values safely")
+            println("SIM_AUDIT: [PASS] Spotify sp_dc parser handles '=' values & rejects empty sp_dc")
         } else {
             val err = parseCheck.exceptionOrNull()?.toString() ?: "mismatch"
             println("SIM_AUDIT: [FAIL] Spotify sp_dc cookie parser failed: $err")
             failures.add("SpotifyCookieParser:$err")
         }
 
-        // 6. Coil3 Darwin image load check
+        // 6. Live iOS Spotify TOTP + ClientToken + ServerTime + /api/token verification
+        val spAuthMark = clock.markNow()
+        val (spAuthOk, spAuthDetail) = runIosSpotifyAuthSelfAudit()
+        if (spAuthOk) {
+            println("SIM_AUDIT: [PASS] Spotify iOS Auth Stack: $spAuthDetail in ${spAuthMark.elapsedNow().inWholeMilliseconds}ms")
+        } else {
+            println("SIM_AUDIT: [FAIL] Spotify iOS Auth Stack: $spAuthDetail in ${spAuthMark.elapsedNow().inWholeMilliseconds}ms")
+            failures.add("SpotifyAuthStack:$spAuthDetail")
+        }
+
+        // 7. Full Playlist Queue, Next/Previous (`>>`/`<<`), PlayNext, Swap, Shuffle, Repeat, Speed, AudioOutputs, SleepTimer & getRelated
+        val queueMark = clock.markNow()
+        val handler = runCatching { koin.get<MediaPlayerHandler>() }.getOrNull()
+        if (handler == null) {
+            println("SIM_AUDIT: [FAIL] MediaPlayerHandler resolution failed")
+            failures.add("MediaPlayerHandler:null")
+        } else {
+            val queueAudit =
+                runCatching {
+                    val tA = syntheticTrack("audit_track_A", "Audit Track A", "Artist One", 180)
+                    val tB = syntheticTrack("audit_track_B", "Audit Track B", "Artist Two", 210)
+                    val tC = syntheticTrack("audit_track_C", "Audit Track C", "Artist Three", 240)
+                    val tD = syntheticTrack("audit_track_D", "Audit Track D", "Artist Four", 195)
+
+                    // A. Playlist click -> full queue hydrated + Next arrow ENABLED!
+                    handler.reset()
+                    handler.setQueueData(
+                        QueueData.Data(
+                            listTracks = listOf(tA, tB, tC),
+                            firstPlayedTrack = tA,
+                            playlistId = "PL_AUDIT_TEST",
+                            playlistName = "Audit Playlist",
+                            playlistType = PlaylistType.PLAYLIST,
+                        ),
+                    )
+                    handler.loadMediaItem(tA, Config.PLAYLIST_CLICK, 0)
+                    var waited = 0
+                    while (waited < 4_000 && handler.player.mediaItemCount < 3) {
+                        delay(100L)
+                        waited += 100
+                    }
+                    require(handler.player.mediaItemCount == 3) {
+                        "Expected 3 items in playlist queue, got ${handler.player.mediaItemCount}"
+                    }
+                    require(handler.controlState.value.isNextAvailable) {
+                        "Next arrow (>>) must be enabled on multi-track playlist!"
+                    }
+                    require(handler.nowPlaying.value?.mediaId == tA.videoId) {
+                        "Expected track A playing, got ${handler.nowPlaying.value?.mediaId}"
+                    }
+
+                    // B. Tap Next -> advances to track B; Tap SkipToPrevious -> returns to track A
+                    withContext(Dispatchers.Main) {
+                        handler.onPlayerEvent(PlayerEvent.Next)
+                    }
+                    delay(300L)
+                    require(handler.nowPlaying.value?.mediaId == tB.videoId) {
+                        "Next (>>) failed to advance to Track B; current=${handler.nowPlaying.value?.mediaId}"
+                    }
+                    withContext(Dispatchers.Main) {
+                        handler.onPlayerEvent(PlayerEvent.SkipToPrevious)
+                    }
+                    delay(300L)
+                    require(handler.nowPlaying.value?.mediaId == tA.videoId) {
+                        "Previous (<<) failed to return to Track A; current=${handler.nowPlaying.value?.mediaId}"
+                    }
+
+                    // C. Play Next + Swap
+                    handler.playNext(tD)
+                    require(handler.player.mediaItemCount == 4) {
+                        "playNext failed: count=${handler.player.mediaItemCount}"
+                    }
+                    require(handler.queueData.value?.data?.listTracks?.getOrNull(1)?.videoId == tD.videoId) {
+                        "playNext did not place track D at index 1"
+                    }
+                    handler.swap(1, 2)
+                    require(handler.queueData.value?.data?.listTracks?.getOrNull(2)?.videoId == tD.videoId) {
+                        "swap(1, 2) did not move track D to index 2"
+                    }
+
+                    // D. Shuffle toggle + Repeat cycle + Playback Speed + Audio Outputs + Sleep Timer
+                    withContext(Dispatchers.Main) {
+                        handler.onPlayerEvent(PlayerEvent.Shuffle)
+                    }
+                    require(handler.controlState.value.isShuffle && handler.player.shuffleModeEnabled) {
+                        "Shuffle failed to enable"
+                    }
+                    require(handler.controlState.value.isNextAvailable) {
+                        "Next arrow disabled under Shuffle"
+                    }
+                    withContext(Dispatchers.Main) {
+                        handler.onPlayerEvent(PlayerEvent.Shuffle)
+                    }
+                    require(!handler.controlState.value.isShuffle) { "Shuffle failed to disable" }
+
+                    withContext(Dispatchers.Main) {
+                        handler.onPlayerEvent(PlayerEvent.Repeat) // None -> All
+                        require(handler.controlState.value.repeatState == RepeatState.All) { "Repeat All failed" }
+                        handler.onPlayerEvent(PlayerEvent.Repeat) // All -> One
+                        require(handler.controlState.value.repeatState == RepeatState.One) { "Repeat One failed" }
+                        handler.onPlayerEvent(PlayerEvent.Repeat) // One -> None
+                        require(handler.controlState.value.repeatState == RepeatState.None) { "Repeat None failed" }
+
+                        handler.player.playbackParameters = GenericPlaybackParameters(speed = 1.5f, pitch = 1.0f)
+                        require(handler.player.playbackParameters.speed == 1.5f) { "Playback speed 1.5x not applied" }
+                        handler.player.playbackParameters = GenericPlaybackParameters.DEFAULT
+
+                        handler.player.refreshAudioOutputs()
+                        require(handler.player.audioOutputs.value.isNotEmpty()) { "Audio outputs list is empty on iOS" }
+
+                        handler.sleepStart(Int.MAX_VALUE)
+                        require(
+                            handler.sleepTimerState.value.timeRemaining == -1 &&
+                                handler.sleepTimerState.value.songsRemaining == 1,
+                        ) {
+                            "Sleep timer end-of-song sentinel broken: ${handler.sleepTimerState.value}"
+                        }
+                        handler.sleepStop()
+                        require(!handler.sleepTimerState.value.isActive) { "sleepStop failed" }
+                    }
+
+                    // E. Single song click -> getRelated expands queue & enables Next arrow!
+                    val realSong = syntheticTrack("dQw4w9WgXcQ", "Never Gonna Give You Up", "Rick Astley", 213)
+                    handler.reset()
+                    handler.loadMediaItem(realSong, Config.SONG_CLICK, 0)
+                    var relWait = 0
+                    while (relWait < 12_000 && handler.player.mediaItemCount <= 1) {
+                        delay(250L)
+                        relWait += 250
+                    }
+                    val relatedCount = handler.player.mediaItemCount
+                    val relatedNext = handler.controlState.value.isNextAvailable
+
+                    // Clean up after queue tests
+                    withContext(Dispatchers.Main) {
+                        handler.resetSongAndQueue()
+                    }
+                    require(relatedCount > 1 && relatedNext) {
+                        "Single-song getRelated failed to expand queue (count=$relatedCount next=$relatedNext)"
+                    }
+                    "playlist=3->next->prev->playNext->swap->shuffle->repeat->speed1.5x->outputs=${handler.player.audioOutputs.value.size}->sleepEndOfSong->related=$relatedCount"
+                }
+            if (queueAudit.isSuccess) {
+                println("SIM_AUDIT: [PASS] Full Playback & Queue Parity: ${queueAudit.getOrNull()} in ${queueMark.elapsedNow().inWholeMilliseconds}ms")
+            } else {
+                val err = queueAudit.exceptionOrNull()?.message ?: queueAudit.exceptionOrNull().toString()
+                println("SIM_AUDIT: [FAIL] Full Playback & Queue Parity: $err in ${queueMark.elapsedNow().inWholeMilliseconds}ms")
+                failures.add("QueueParity:$err")
+            }
+        }
+
+        // 8. Coil3 Darwin image load check
         val imgMark = clock.markNow()
         val imgResult =
             runCatching {
@@ -298,14 +490,11 @@ internal fun maybeRunSimulatorSelfAudit() {
             failures.add("CoilArtwork:$err")
         }
 
-        // 7. Stream resolution + AVPlayer ReadyToPlay check
+        // 9. Stream resolution + AVPlayer ReadyToPlay check
         val streamMark = clock.markNow()
         val testVideoId = "dQw4w9WgXcQ"
         val songRepo = koin.get<SongRepository>()
         val streamRepo = koin.get<StreamRepository>()
-        runCatching { koin.get<MediaPlayerHandler>() }.onFailure {
-            failures.add("MediaPlayerHandler:$it")
-        }
 
         runCatching {
             songRepo

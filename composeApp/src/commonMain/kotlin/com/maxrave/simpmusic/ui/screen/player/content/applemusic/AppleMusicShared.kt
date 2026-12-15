@@ -219,8 +219,13 @@ internal fun rememberAppleMusicTypography(): AppleMusicTypography {
 internal fun Modifier.appleMusicVerticalFadeEdges(
     topFade: Dp,
     bottomFade: Dp,
-): Modifier =
-    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+): Modifier {
+    // On low-RAM iPhones (reduceAnimations), avoid full-screen Offscreen + DstIn render-target
+    // copies on every scroll frame so Queue and Lyrics scroll without Metal TBDR micro-stalls.
+    if (getPlatform() == Platform.iOS && com.maxrave.simpmusic.utils.PerformanceRuntime.current.reduceAnimations) {
+        return this
+    }
+    return graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
         .drawWithContent {
             drawContent()
             val topPx = topFade.toPx().coerceAtMost(size.height / 2f)
@@ -232,6 +237,7 @@ internal fun Modifier.appleMusicVerticalFadeEdges(
                 blendMode = BlendMode.DstIn,
             )
         }
+}
 
 /**
  * Transparent at [transparentAt] and beyond it, opaque at [opaqueAt] and beyond it, on the same
@@ -241,8 +247,11 @@ internal fun Modifier.appleMusicVerticalFadeEdges(
 internal fun Modifier.appleMusicFadeBetween(
     transparentAt: Dp,
     opaqueAt: Dp,
-): Modifier =
-    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+): Modifier {
+    if (getPlatform() == Platform.iOS && com.maxrave.simpmusic.utils.PerformanceRuntime.current.reduceAnimations) {
+        return this
+    }
+    return graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
         .drawWithContent {
             drawContent()
             drawRect(
@@ -255,6 +264,7 @@ internal fun Modifier.appleMusicFadeBetween(
                 blendMode = BlendMode.DstIn,
             )
         }
+}
 
 private const val FADE_EDGE_STEPS = 24
 
@@ -296,6 +306,9 @@ private fun fadeEdgeStops(
  */
 @Composable
 internal fun Modifier.appleMusicPressInflate(pressedScale: Float = 1.35f): Modifier {
+    if (getPlatform() == Platform.iOS && com.maxrave.simpmusic.utils.LocalPerformanceSettings.current.reduceAnimations) {
+        return this
+    }
     var pressed by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
         targetValue = if (pressed) pressedScale else 1f,
@@ -626,20 +639,24 @@ internal fun AppleMusicTimesRow(
         // row and shoving the transport below it. Holding both keeps the height fixed. The
         // cross-fade looks identical — alpha is what fadeIn/fadeOut animated anyway.
         Box(contentAlignment = Alignment.Center) {
-            // Sweep head for the "Crossfading" shimmer, 0..1. Runs UNCONDITIONALLY — put behind the
-            // crossfade check it would restart from zero every time the label appears, which is the
-            // same reason the other two styles declare it outside their own visibility gate.
-            val sweepTransition = rememberInfiniteTransition(label = "appleMusicCrossfadeSweep")
-            val crossfadeSweep by sweepTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec =
-                    infiniteRepeatable(
-                        animation = tween(3200, easing = LinearEasing),
-                        repeatMode = RepeatMode.Restart,
-                    ),
-                label = "appleMusicSweepHead",
-            )
+            val reduceAnimations = com.maxrave.simpmusic.utils.LocalPerformanceSettings.current.reduceAnimations
+            val crossfadeSweep =
+                if (state.timelineState.isCrossfading && !reduceAnimations) {
+                    val sweepTransition = rememberInfiniteTransition(label = "appleMusicCrossfadeSweep")
+                    val animated by sweepTransition.animateFloat(
+                        initialValue = 0f,
+                        targetValue = 1f,
+                        animationSpec =
+                            infiniteRepeatable(
+                                animation = tween(3200, easing = LinearEasing),
+                                repeatMode = RepeatMode.Restart,
+                            ),
+                        label = "appleMusicSweepHead",
+                    )
+                    animated
+                } else {
+                    0f
+                }
             val quality = state.audioQualityLabel
             val crossfadeLabelAlpha by animateFloatAsState(
                 targetValue = if (state.timelineState.isCrossfading) 1f else 0f,
@@ -650,27 +667,28 @@ internal fun AppleMusicTimesRow(
                 label = "appleMusicQualityLabelAlpha",
             )
             Box(modifier = Modifier.alpha(crossfadeLabelAlpha)) {
-                // Identical treatment to Classic and M3 Expressive: a highlight swept through the
-                // glyphs with a text brush — no overlay, no clipping.
-                val shimmerSpan = 140f
-                val shimmerHead = crossfadeSweep * (shimmerSpan * 3f) - shimmerSpan
                 val labelColor = typography.times.color
-                Text(
-                    text = stringResource(Res.string.crossfading),
-                    style =
+                val textStyle =
+                    if (state.timelineState.isCrossfading && !reduceAnimations) {
+                        val shimmerSpan = 140f
+                        val shimmerHead = crossfadeSweep * (shimmerSpan * 3f) - shimmerSpan
                         typography.times.copy(
                             brush =
                                 Brush.horizontalGradient(
                                     0f to labelColor.copy(alpha = 0.45f),
-                                    // The sweep head is PURE white, not the resting label colour — that
-                                    // colour is an adaptive grey, and a grey gleam reads as no gleam.
                                     0.5f to Color.White,
                                     1f to labelColor.copy(alpha = 0.45f),
                                     startX = shimmerHead,
                                     endX = shimmerHead + shimmerSpan,
                                     tileMode = TileMode.Clamp,
                                 ),
-                        ),
+                        )
+                    } else {
+                        typography.times
+                    }
+                Text(
+                    text = stringResource(Res.string.crossfading),
+                    style = textStyle,
                     textAlign = TextAlign.Center,
                 )
             }

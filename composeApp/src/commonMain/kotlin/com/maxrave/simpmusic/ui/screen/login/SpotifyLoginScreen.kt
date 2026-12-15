@@ -40,7 +40,8 @@ import com.maxrave.simpmusic.expect.ui.PlatformWebView
 import com.maxrave.simpmusic.expect.ui.createWebViewCookieManager
 import com.maxrave.simpmusic.expect.ui.rememberWebViewState
 import com.maxrave.simpmusic.extension.getStringBlocking
-import com.maxrave.simpmusic.extension.ultraThinBarStyle
+import com.maxrave.simpmusic.extension.optionalHazeSource
+import com.maxrave.simpmusic.extension.optionalUltraThinBarBlur
 import com.maxrave.simpmusic.ui.component.DevCookieLogInBottomSheet
 import com.maxrave.simpmusic.ui.component.DevLogInBottomSheet
 import com.maxrave.simpmusic.ui.component.DevLogInType
@@ -53,9 +54,6 @@ import com.maxrave.simpmusic.ui.theme.typo
 import com.maxrave.simpmusic.viewModel.LogInViewModel
 import com.maxrave.simpmusic.viewModel.SettingsViewModel
 import com.maxrave.simpmusic.viewModel.BrowserLoginViewModel
-import dev.chrisbanes.haze.HazeInput
-import dev.chrisbanes.haze.blur.hazeBlur
-import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
@@ -153,7 +151,7 @@ fun SpotifyLoginScreen(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize().hazeSource(state = hazeState)) {
+    Box(modifier = Modifier.fillMaxSize().optionalHazeSource(state = hazeState)) {
         Column(if (browserViewModel != null) Modifier.fillMaxSize() else Modifier) {
             Spacer(
                 Modifier
@@ -193,29 +191,36 @@ fun SpotifyLoginScreen(
                     Config.SPOTIFY_LOG_IN_URL,
                     aboveContent = loginOverlays,
                 ) { url ->
-                    val cookie = cookieManager.getCookie(url)
-                    cookie.takeIf {
-                        it.isNotEmpty()
-                    }?.let { rawCookie ->
-                        val cookies =
-                            rawCookie.split("; ").mapNotNull { entry ->
+                    // Collect Spotify cookies across both the current URL and open.spotify.com /
+                    // accounts.spotify.com so domain-scoped `sp_dc` is never missed.
+                    val mergedCookieMap = linkedMapOf<String, String>()
+                    listOf(url, "https://open.spotify.com/", Config.SPOTIFY_ACCOUNT_URL).forEach { probeUrl ->
+                        cookieManager
+                            .getCookie(probeUrl)
+                            .split(";")
+                            .map { it.trim() }
+                            .filter { it.isNotEmpty() }
+                            .forEach { entry ->
                                 val parts = entry.split("=", limit = 2)
-                                if (parts.size == 2 && parts[0].isNotBlank()) parts[0] to parts[1] else null
+                                if (parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
+                                    mergedCookieMap[parts[0].trim()] = parts[1].trim()
+                                }
                             }
-                        viewModel.setFullSpotifyCookies(cookies)
                     }
-                    // Some login flows land on the status page with a query string appended
-                    // (e.g. /en/status?flow_ctx=...) or redirect directly to open.spotify.com
-                    // once sp_dc is issued. Match both cleanly without double-saving.
+                    val cookie = mergedCookieMap.entries.joinToString("; ") { "${it.key}=${it.value}" }
+                    if (mergedCookieMap.isNotEmpty()) {
+                        viewModel.setFullSpotifyCookies(mergedCookieMap.entries.map { it.key to it.value })
+                    }
                     val statusUrl = Regex("^https://accounts\\.spotify\\.com/(?:[^/]+/)?status(?:\\?.*)?$")
                     val openSpotifyUrl = url.startsWith("https://open.spotify.com/")
-                    val hasSpdc = cookie.contains("sp_dc=")
-                    if (!spotifyLoginCaptured && (statusUrl.matches(url) || (openSpotifyUrl && hasSpdc))) {
-                        if (cookie.isNotEmpty() && (hasSpdc || statusUrl.matches(url))) {
-                            spotifyLoginCaptured = true
-                            viewModel.saveSpotifySpdc(cookie)
-                            cookieManager.removeAllCookies()
-                        }
+                    val spdcValue = mergedCookieMap["sp_dc"].orEmpty()
+                    // NEVER capture/save or wipe cookies until a non-blank `sp_dc` session cookie is
+                    // actually present — saving an empty cookie on a pre-auth redirect left users
+                    // stuck with "Could not authenticate with Spotify".
+                    if (!spotifyLoginCaptured && spdcValue.isNotBlank() && (statusUrl.matches(url) || openSpotifyUrl)) {
+                        spotifyLoginCaptured = true
+                        viewModel.saveSpotifySpdc(cookie)
+                        cookieManager.removeAllCookies()
                     }
                 }
             }
@@ -223,12 +228,12 @@ fun SpotifyLoginScreen(
 
         if (browserViewModel != null) loginOverlays()
 
-        // Top App Bar with haze effect
+        // Top App Bar with optional haze effect
         TopAppBar(
             modifier =
                 Modifier
                     .align(Alignment.TopCenter)
-                    .hazeBlur(HazeInput.Sources(hazeState), ultraThinBarStyle()),
+                    .optionalUltraThinBarBlur(hazeState),
             title = {
                 Text(
                     text = stringResource(Res.string.log_in_to_spotify),

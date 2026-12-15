@@ -70,6 +70,8 @@ kotlin {
         iosTarget.binaries.framework {
             baseName = "ComposeApp"
             isStatic = true
+            // Concurrent Mark & Sweep GC eliminates stop-the-world UI thread micro-freezes on iOS.
+            freeCompilerArgs += listOf("-Xbinary=gc=cms")
         }
     }
 

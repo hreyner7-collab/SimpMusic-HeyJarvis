@@ -1,5 +1,6 @@
 package com.maxrave.simpmusic
 
+import androidx.compose.runtime.remember
 import androidx.compose.ui.window.ComposeUIViewController
 import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
@@ -74,7 +75,7 @@ fun MainViewController() =
                 loadAllModules(
                     AppIdentity(
                         applicationId = "com.maxrave.simpmusic",
-                        versionName = "2.6.85",
+                        versionName = "2.6.86",
                         platform = "iOS",
                     ),
                 )
@@ -82,10 +83,10 @@ fun MainViewController() =
             maybeRunSimulatorSelfAudit()
         }
         // Force Coil3 onto Apple's native Darwin (NSURLSession) engine instead of Ktor CIO
-        // (which fails TLS image requests on iOS) and bound memory/disk caches tightly for
-        // older 4 GB RAM iPhones like iPhone 11 so album art loads fast without Jetsam OOM.
-        val hardware = detectHardwareProfile()
-        val perfSettings = PerformanceRuntime.current
+        // (which fails TLS image requests on iOS) and tier memory/disk caches tightly for
+        // older 2–4 GB RAM iPhones (iPhone 8 / XR / 11 / SE2) to prevent Jetsam OOM & GC jank.
+        val hardware = remember { detectHardwareProfile() }
+        val perfSettings = remember { PerformanceRuntime.current }
         setSingletonImageLoaderFactory { context ->
             val cachesDir =
                 (
@@ -96,7 +97,18 @@ fun MainViewController() =
                     ).firstOrNull() as? String
                 ) ?: "/tmp"
             val diskCachePath = "$cachesDir/simpmusic_image_cache".toPath()
-            val memoryMaxBytes = if (hardware.isLowEndHardware) 32L * 1024 * 1024 else 64L * 1024 * 1024
+            val memoryMaxBytes =
+                when {
+                    hardware.totalRamMb <= 3072L -> 20L * 1024 * 1024
+                    hardware.isLowEndHardware -> 32L * 1024 * 1024
+                    else -> 64L * 1024 * 1024
+                }
+            val diskMaxBytes =
+                when {
+                    hardware.totalRamMb <= 3072L -> 50L * 1024 * 1024
+                    hardware.isLowEndHardware -> 80L * 1024 * 1024
+                    else -> 100L * 1024 * 1024
+                }
             ImageLoader
                 .Builder(context)
                 .components {
@@ -124,7 +136,7 @@ fun MainViewController() =
                     DiskCache
                         .Builder()
                         .directory(diskCachePath)
-                        .maxSizeBytes(80L * 1024 * 1024)
+                        .maxSizeBytes(diskMaxBytes)
                         .build()
                 }.precision(Precision.INEXACT)
                 .crossfade(!perfSettings.reduceAnimations)

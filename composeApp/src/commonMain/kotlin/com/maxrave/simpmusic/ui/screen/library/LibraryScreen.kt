@@ -293,6 +293,13 @@ fun LibraryScreen(
         }
     }
 
+    // Automatically load Spotify library as soon as Spotify sign-in completes while on the Spotify tab.
+    LaunchedEffect(spotifyConnected, currentFilter) {
+        if (currentFilter == LibraryChipType.SPOTIFY_PLAYLIST && spotifyConnected) {
+            viewModel.loadSpotifyLibrary(forceRefresh = true)
+        }
+    }
+
     // The floating chip row refracts the page scrolling under it, so the page is the glass source and
     // the row its sibling (nesting the row inside the source is the RuntimeShader feedback loop).
     val chipBackdrop = rememberBackdrop(MaterialTheme.colorScheme.background)
