@@ -26,6 +26,7 @@ import com.maxrave.domain.repository.PodcastRepository
 import com.maxrave.domain.repository.SongRepository
 import com.maxrave.domain.repository.SpotifyImportProgress
 import com.maxrave.domain.repository.SpotifyLibraryItem
+import com.maxrave.domain.repository.SpotifyLibraryLoadProgress
 import com.maxrave.domain.repository.SpotifyLibraryRepository
 import com.maxrave.domain.utils.LocalResource
 import com.maxrave.domain.utils.Resource
@@ -465,6 +466,8 @@ class LibraryViewModel(
 
     private val _spotifyImportProgress: MutableStateFlow<SpotifyImportProgress?> = MutableStateFlow(null)
     val spotifyImportProgress: StateFlow<SpotifyImportProgress?> = _spotifyImportProgress.asStateFlow()
+
+    val spotifyLoadProgress: StateFlow<SpotifyLibraryLoadProgress?> = spotifyLibraryRepository.libraryLoadProgress
 
     private var spotifyImportJob: Job? = null
     private var spotifyLoadJob: Job? = null

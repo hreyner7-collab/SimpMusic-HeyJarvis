@@ -18,7 +18,9 @@ import com.maxrave.domain.mediaservice.handler.PlayerEvent
 import com.maxrave.domain.mediaservice.handler.PlaylistType
 import com.maxrave.domain.mediaservice.handler.QueueData
 import com.maxrave.domain.mediaservice.handler.RepeatState
+import com.maxrave.domain.repository.LocalPlaylistRepository
 import com.maxrave.domain.repository.SongRepository
+import com.maxrave.domain.repository.SpotifyLibraryRepository
 import com.maxrave.domain.repository.StreamRepository
 import com.maxrave.simpmusic.expect.ui.IOS_SAFARI_LOGIN_UA
 import com.maxrave.simpmusic.expect.ui.IosWebViewCookieCache
@@ -79,6 +81,7 @@ import platform.Foundation.NSError
 import platform.Foundation.NSProcessInfo
 import platform.Foundation.NSURL
 import platform.Foundation.NSURLRequest
+import platform.MediaPlayer.MPRemoteCommandCenter
 import platform.WebKit.WKNavigation
 import platform.WebKit.WKNavigationDelegateProtocol
 import platform.WebKit.WKWebView
@@ -211,7 +214,7 @@ internal fun maybeRunSimulatorSelfAudit() {
         delay(1_500L)
         val failures = mutableListOf<String>()
         val clock = TimeSource.Monotonic
-        println("SIM_AUDIT: === STARTING AUTOMATED iOS AUDIT (v2.6.86) ===")
+        println("SIM_AUDIT: === STARTING AUTOMATED iOS AUDIT (v2.6.87) ===")
 
         // 1. Hardware & performance profile check
         val hw = detectHardwareProfile()
@@ -325,6 +328,52 @@ internal fun maybeRunSimulatorSelfAudit() {
             failures.add("SpotifyAuthStack:$spAuthDetail")
         }
 
+        // 6b. Live End-to-End Spotify Linkage & Live Progress Bar Test on iOS Simulator
+        val spLinkMark = clock.markNow()
+        val spLinkCheck =
+            runCatching {
+                val spRepo = koin.get<SpotifyLibraryRepository>()
+                val localPlRepo = koin.get<LocalPlaylistRepository>()
+                val progressTicks = mutableListOf<Float>()
+                var finalMatched = 0
+                var createdPlaylistId: Long? = null
+                var finalErr: String? = null
+                withTimeoutOrNull(25_000L) {
+                    spRepo
+                        .importFromLink("https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT")
+                        .collect { prog ->
+                            prog.progressFraction?.let { progressTicks.add(it) }
+                            if (prog.isFinished) {
+                                finalMatched = prog.matched
+                                createdPlaylistId = prog.targetLocalPlaylistId
+                                finalErr = prog.errorMessage
+                            }
+                        }
+                }
+                val savedId = createdPlaylistId
+                if (savedId != null) {
+                    // Clean up the synthetic audit playlist from Room
+                    runCatching {
+                        localPlRepo.deleteLocalPlaylist(savedId, "Audit cleanup").lastOrNull()
+                    }
+                }
+                require(finalErr == null) { "Spotify link import error: $finalErr" }
+                require(finalMatched >= 1 && savedId != null) {
+                    "Spotify track link failed to match/save (matched=$finalMatched savedId=$savedId)"
+                }
+                require(progressTicks.isNotEmpty() && progressTicks.last() >= 0.99f) {
+                    "Live progress bar did not emit incremental progress ticks: $progressTicks"
+                }
+                "matched=$finalMatched savedPlaylistId=$savedId progressTicks=${progressTicks.size}"
+            }
+        if (spLinkCheck.isSuccess) {
+            println("SIM_AUDIT: [PASS] Live Spotify Linkage & Progress Bar: ${spLinkCheck.getOrNull()} in ${spLinkMark.elapsedNow().inWholeMilliseconds}ms")
+        } else {
+            val err = spLinkCheck.exceptionOrNull()?.message ?: spLinkCheck.exceptionOrNull().toString()
+            println("SIM_AUDIT: [FAIL] Live Spotify Linkage & Progress Bar: $err in ${spLinkMark.elapsedNow().inWholeMilliseconds}ms")
+            failures.add("SpotifyLinkage:$err")
+        }
+
         // 7. Full Playlist Queue, Next/Previous (`>>`/`<<`), PlayNext, Swap, Shuffle, Repeat, Speed, AudioOutputs, SleepTimer & getRelated
         val queueMark = clock.markNow()
         val handler = runCatching { koin.get<MediaPlayerHandler>() }.getOrNull()
@@ -364,6 +413,15 @@ internal fun maybeRunSimulatorSelfAudit() {
                     }
                     require(handler.nowPlaying.value?.mediaId == tA.videoId) {
                         "Expected track A playing, got ${handler.nowPlaying.value?.mediaId}"
+                    }
+
+                    // A2. Verify iOS Lock Screen RemoteCommandCenter exposes Next/Prev (<< / >>) and NOT ±10s podcast skip!
+                    withContext(Dispatchers.Main) {
+                        val center = MPRemoteCommandCenter.sharedCommandCenter()
+                        require(center.nextTrackCommand.isEnabled()) { "Lock Screen nextTrackCommand must be enabled" }
+                        require(center.previousTrackCommand.isEnabled()) { "Lock Screen previousTrackCommand must be enabled" }
+                        require(!center.skipForwardCommand.isEnabled()) { "Lock Screen skipForwardCommand (10s) must be disabled so Next (>>) shows" }
+                        require(!center.skipBackwardCommand.isEnabled()) { "Lock Screen skipBackwardCommand (10s) must be disabled so Prev (<<) shows" }
                     }
 
                     // B. Tap Next -> advances to track B; Tap SkipToPrevious -> returns to track A

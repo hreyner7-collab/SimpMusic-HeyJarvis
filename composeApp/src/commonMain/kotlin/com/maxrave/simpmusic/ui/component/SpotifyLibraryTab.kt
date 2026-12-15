@@ -1,5 +1,7 @@
 package com.maxrave.simpmusic.ui.component
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -35,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.math.roundToInt
@@ -49,6 +52,7 @@ import coil3.compose.AsyncImage
 import com.maxrave.domain.repository.SpotifyImportProgress
 import com.maxrave.domain.repository.SpotifyLibraryItem
 import com.maxrave.domain.repository.SpotifyLibraryKind
+import com.maxrave.domain.repository.SpotifyLibraryLoadProgress
 import com.maxrave.domain.utils.LocalResource
 import com.maxrave.simpmusic.ui.icon.CheckCircle
 import com.maxrave.simpmusic.ui.icon.Close
@@ -64,6 +68,7 @@ import com.maxrave.simpmusic.ui.theme.typo
 fun SpotifyLibraryTab(
     connected: Boolean,
     libraryState: LocalResource<List<SpotifyLibraryItem>>,
+    loadProgress: SpotifyLibraryLoadProgress? = null,
     importProgress: SpotifyImportProgress?,
     contentPadding: PaddingValues,
     onConnectSpotify: () -> Unit,
@@ -197,8 +202,27 @@ fun SpotifyLibraryTab(
             }
         }
 
+        if (loadProgress != null && items.isNotEmpty()) {
+            item(key = "spotify_refresh_progress", contentType = "spotify_refresh_progress") {
+                SpotifyLiveLoadProgressCard(loadProgress = loadProgress)
+            }
+        }
+
         if (importProgress != null) {
             item(key = "spotify_import_progress", contentType = "spotify_progress") {
+                val rawFraction =
+                    importProgress.progressFraction
+                        ?: if (importProgress.total > 0) {
+                            (importProgress.processed.toFloat() / importProgress.total.toFloat()).coerceIn(0f, 1f)
+                        } else {
+                            0.08f
+                        }
+                val animatedFraction by animateFloatAsState(
+                    targetValue = if (importProgress.isFinished) 1f else rawFraction.coerceIn(0.02f, 1f),
+                    animationSpec = tween(durationMillis = 220),
+                    label = "spotifyImportProgress",
+                )
+                val pct = (animatedFraction * 100f).takeIf { it.isFinite() }?.roundToInt()?.coerceIn(0, 100) ?: 0
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors =
@@ -224,26 +248,20 @@ fun SpotifyLibraryTab(
                                             "Synced ${importProgress.playlistTitle}"
                                         }
                                     } else {
-                                        "Syncing ${importProgress.playlistTitle}"
+                                        importProgress.stageMessage.ifBlank { "Syncing ${importProgress.playlistTitle}" }
                                     },
                                 style = typo().titleSmall,
                                 modifier = Modifier.weight(1f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            if (!importProgress.isFinished && importProgress.total > 0) {
-                                val pct =
-                                    ((importProgress.processed.toFloat() / importProgress.total.toFloat()) * 100f)
-                                        .takeIf { it.isFinite() }
-                                        ?.roundToInt()
-                                        ?.coerceIn(0, 100)
-                                        ?: 0
+                            if (!importProgress.isFinished) {
                                 Text(
                                     text = "$pct% · ${importProgress.matched} matched",
                                     style = typo().labelSmall,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 )
-                            } else if (importProgress.isFinished) {
+                            } else {
                                 IconButton(
                                     onClick = onDismissProgress,
                                     modifier = Modifier.size(28.dp),
@@ -257,22 +275,20 @@ fun SpotifyLibraryTab(
                             }
                         }
                         if (!importProgress.isFinished) {
-                            val fraction =
-                                if (importProgress.total > 0) {
-                                    (importProgress.processed.toFloat() / importProgress.total.toFloat()).coerceIn(0f, 1f)
-                                } else {
-                                    null
+                            LinearProgressIndicator(
+                                progress = { animatedFraction },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            val detailLine =
+                                buildString {
+                                    if (importProgress.total > 0) {
+                                        append("${importProgress.processed}/${importProgress.total}")
+                                        if (importProgress.currentTitle.isNotBlank()) append(" · ")
+                                    }
+                                    append(importProgress.currentTitle.ifBlank { "Syncing with Spotify…" })
                                 }
-                            if (fraction != null) {
-                                LinearProgressIndicator(
-                                    progress = { fraction },
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            } else {
-                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                            }
                             Text(
-                                text = "${importProgress.processed}/${importProgress.total} · ${importProgress.currentTitle}",
+                                text = detailLine,
                                 style = typo().bodySmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -301,12 +317,15 @@ fun SpotifyLibraryTab(
         when {
             libraryState is LocalResource.Loading && items.isEmpty() -> {
                 item(key = "spotify_loading") {
-                    Box(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator()
-                    }
+                    SpotifyLiveLoadProgressCard(
+                        loadProgress =
+                            loadProgress
+                                ?: SpotifyLibraryLoadProgress(
+                                    stage = "Connecting to Spotify",
+                                    detail = "Fetching your playlists and Liked Songs…",
+                                    progress = 0.12f,
+                                ),
+                    )
                 }
             }
 
@@ -372,6 +391,60 @@ fun SpotifyLibraryTab(
                         onOpen = { item.localPlaylistId?.let(onOpenLocalPlaylist) },
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpotifyLiveLoadProgressCard(loadProgress: SpotifyLibraryLoadProgress) {
+    val animatedProgress by animateFloatAsState(
+        targetValue = loadProgress.progress.coerceIn(0.05f, 1f),
+        animationSpec = tween(durationMillis = 250),
+        label = "spotifyLibraryLoadProgress",
+    )
+    val pct = (animatedProgress * 100f).roundToInt().coerceIn(0, 100)
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        colors =
+            CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            ),
+        shape = RoundedCornerShape(14.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = loadProgress.stage,
+                    style = typo().titleSmall,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "$pct%",
+                    style = typo().labelMedium,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+            }
+            LinearProgressIndicator(
+                progress = { animatedProgress },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (loadProgress.detail.isNotBlank()) {
+                Text(
+                    text = loadProgress.detail,
+                    style = typo().bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

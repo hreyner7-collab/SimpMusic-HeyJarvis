@@ -121,9 +121,9 @@ final class SimpMusicUITests: XCTestCase {
             sleep(1)
         }
 
-        // Return to Home from Settings
-        for _ in 0..<3 {
-            if app.buttons["Library"].exists || app.buttons["Home"].exists { break }
+        // Return to Home from Settings (pop Settings backstack using top-left back arrow!)
+        for _ in 0..<4 {
+            if !app.staticTexts["Settings"].exists && !app.staticTexts["INTERFACE"].exists { break }
             tapNormalized(app, dx: 0.08, dy: 0.10)
             sleep(1)
         }

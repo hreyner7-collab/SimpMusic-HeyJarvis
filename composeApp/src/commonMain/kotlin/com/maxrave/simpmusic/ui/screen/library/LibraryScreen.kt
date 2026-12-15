@@ -176,6 +176,7 @@ fun LibraryScreen(
     val chartPlaylists by viewModel.chartPlaylists.collectAsStateWithLifecycle()
     val spotifyConnected by viewModel.spotifyConnected.collectAsStateWithLifecycle()
     val spotifyLibrary by viewModel.spotifyLibrary.collectAsStateWithLifecycle()
+    val spotifyLoadProgress by viewModel.spotifyLoadProgress.collectAsStateWithLifecycle()
     val spotifyImportProgress by viewModel.spotifyImportProgress.collectAsStateWithLifecycle()
     var showImportLinkDialog by rememberSaveable { mutableStateOf(false) }
     var showSpotifyOwnAppDialog by rememberSaveable { mutableStateOf(false) }
@@ -232,7 +233,7 @@ fun LibraryScreen(
         }
     }
 
-    LaunchedEffect(currentFilter, musicOnlyMode) {
+    LaunchedEffect(currentFilter, musicOnlyMode, spotifyConnected) {
         if (musicOnlyMode && (currentFilter == LibraryChipType.FAVORITE_PODCAST || currentFilter == LibraryChipType.CHART)) {
             viewModel.setCurrentScreen(LibraryChipType.YOUR_LIBRARY)
             return@LaunchedEffect
@@ -290,13 +291,6 @@ fun LibraryScreen(
                     viewModel.loadSpotifyLibrary(forceRefresh = false)
                 }
             }
-        }
-    }
-
-    // Automatically load Spotify library as soon as Spotify sign-in completes while on the Spotify tab.
-    LaunchedEffect(spotifyConnected, currentFilter) {
-        if (currentFilter == LibraryChipType.SPOTIFY_PLAYLIST && spotifyConnected) {
-            viewModel.loadSpotifyLibrary(forceRefresh = true)
         }
     }
 
@@ -589,6 +583,7 @@ fun LibraryScreen(
                 SpotifyLibraryTab(
                     connected = spotifyConnected,
                     libraryState = spotifyLibrary,
+                    loadProgress = spotifyLoadProgress,
                     importProgress = spotifyImportProgress,
                     contentPadding = innerPadding.copy(top = topAppBarHeight),
                     onConnectSpotify = { navController.navigate(SpotifyLoginDestination) },
