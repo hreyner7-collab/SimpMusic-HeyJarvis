@@ -92,6 +92,8 @@ actual fun PlatformWebView(
                 }
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            CookieManager.getInstance().setAcceptCookie(true)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
 
             // Runs inside the factory, so after ManagedWebView's startup has finished.
             if (clearCookies && cookiesCleared.compareAndSet(false, true)) {
@@ -136,6 +138,8 @@ actual fun DiscordWebView(
             }
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            CookieManager.getInstance().setAcceptCookie(true)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
 
             if (android.os.Build.MANUFACTURER.equals(MOTOROLA, ignoreCase = true)) {
                 settings.userAgentString = SAMSUNG_USER_AGENT
