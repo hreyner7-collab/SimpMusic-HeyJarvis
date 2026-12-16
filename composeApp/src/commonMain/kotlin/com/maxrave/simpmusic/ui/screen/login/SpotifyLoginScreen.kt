@@ -212,12 +212,14 @@ fun SpotifyLoginScreen(
                         viewModel.setFullSpotifyCookies(mergedCookieMap.entries.map { it.key to it.value })
                     }
                     val statusUrl = Regex("^https://accounts\\.spotify\\.com/(?:[^/]+/)?status(?:\\?.*)?$")
-                    val openSpotifyUrl = url.startsWith("https://open.spotify.com/")
+                    val postAuthSpotifyUrl =
+                        url.startsWith("https://open.spotify.com") ||
+                            url.startsWith("https://www.spotify.com")
                     val spdcValue = mergedCookieMap["sp_dc"].orEmpty()
                     // NEVER capture/save or wipe cookies until a non-blank `sp_dc` session cookie is
                     // actually present — saving an empty cookie on a pre-auth redirect left users
                     // stuck with "Could not authenticate with Spotify".
-                    if (!spotifyLoginCaptured && spdcValue.isNotBlank() && (statusUrl.matches(url) || openSpotifyUrl)) {
+                    if (!spotifyLoginCaptured && spdcValue.isNotBlank() && (statusUrl.matches(url) || postAuthSpotifyUrl)) {
                         spotifyLoginCaptured = true
                         viewModel.saveSpotifySpdc(cookie)
                         cookieManager.removeAllCookies()
