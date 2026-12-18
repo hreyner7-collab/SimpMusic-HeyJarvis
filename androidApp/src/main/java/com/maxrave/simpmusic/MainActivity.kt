@@ -107,7 +107,12 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         super.onStop()
         if (shouldUnbind) {
-            unbindService(serviceConnection)
+            if (mBound) {
+                runCatching { unbindService(serviceConnection) }
+                    .onFailure { Logger.w("MainActivity", "unbindService skipped: ${it.message}") }
+            }
+            mBound = false
+            shouldUnbind = false
         }
     }
 

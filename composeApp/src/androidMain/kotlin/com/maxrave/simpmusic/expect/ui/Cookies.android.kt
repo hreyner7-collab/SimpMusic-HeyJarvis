@@ -48,11 +48,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 actual fun createWebViewCookieManager(): WebViewCookieManager =
     object : WebViewCookieManager {
         // getCookie is null when no cookie matches this url, even if hasCookies() is true for others.
-        override fun getCookie(url: String): String = CookieManager.getInstance().getCookie(url).orEmpty()
+        override fun getCookie(url: String): String =
+            runCatching { CookieManager.getInstance().getCookie(url).orEmpty() }.getOrDefault("")
 
         override fun removeAllCookies() {
-            CookieManager.getInstance().removeAllCookies(null)
-            CookieManager.getInstance().flush()
+            runCatching {
+                CookieManager.getInstance().removeAllCookies(null)
+                CookieManager.getInstance().flush()
+            }
         }
     }
 

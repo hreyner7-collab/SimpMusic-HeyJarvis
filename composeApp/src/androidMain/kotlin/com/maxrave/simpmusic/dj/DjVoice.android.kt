@@ -21,16 +21,18 @@ actual object DjVoice {
         tts?.let { return it }
         val context = KoinPlatform.getKoin().get<Context>()
         return suspendCancellableCoroutine { cont ->
-            lateinit var created: TextToSpeech
-            created =
+            var created: TextToSpeech? = null
+            val instance =
                 TextToSpeech(context.applicationContext) { status ->
-                    if (status == TextToSpeech.SUCCESS) {
-                        tts = created
-                        if (cont.isActive) cont.resume(created)
+                    val engine = created
+                    if (status == TextToSpeech.SUCCESS && engine != null) {
+                        tts = engine
+                        if (cont.isActive) cont.resume(engine)
                     } else if (cont.isActive) {
                         cont.resume(null)
                     }
                 }
+            created = instance
         }
     }
 
@@ -49,6 +51,13 @@ actual object DjVoice {
 
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) {
+                        if (utteranceId == id && cont.isActive) cont.resume(Unit)
+                    }
+
+                    override fun onError(
+                        utteranceId: String?,
+                        errorCode: Int,
+                    ) {
                         if (utteranceId == id && cont.isActive) cont.resume(Unit)
                     }
                 },

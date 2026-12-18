@@ -90,8 +90,12 @@ class SimpMusicApplication :
                 .setMinimumLoggingLevel(Log.INFO)
                 .build()
 
-        // initialize WorkManager
-        WorkManager.initialize(this, workConfig)
+        // initialize WorkManager only if not already initialized
+        runCatching {
+            if (!WorkManager.isInitialized()) {
+                WorkManager.initialize(this, workConfig)
+            }
+        }.onFailure { Logger.w("SimpMusicApp", "WorkManager.initialize skipped: ${it.message}") }
 
         // Instantiate and schedule background workers off the main Application.onCreate() path.
         applicationScope.launch(Dispatchers.Default) {
@@ -117,10 +121,12 @@ class SimpMusicApplication :
             .apply()
 
         @SuppressLint("DiscouragedPrivateApi")
-        val field: Field = CursorWindow::class.java.getDeclaredField("sCursorWindowSize")
-        field.isAccessible = true
-        val expectSize = 100 * 1024 * 1024
-        field.set(null, expectSize)
+        runCatching {
+            val field: Field = CursorWindow::class.java.getDeclaredField("sCursorWindowSize")
+            field.isAccessible = true
+            val expectSize = 100 * 1024 * 1024
+            field.set(null, expectSize)
+        }.onFailure { Logger.w("SimpMusicApp", "CursorWindow resize skipped: ${it.message}") }
 
         AppContext.apply {
             set(applicationContext)

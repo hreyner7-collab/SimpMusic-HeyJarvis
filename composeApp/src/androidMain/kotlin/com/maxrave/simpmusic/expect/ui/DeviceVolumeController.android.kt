@@ -54,7 +54,9 @@ actual fun rememberDeviceVolumeController(): DeviceVolumeController? {
                 val clamped = newFraction.coerceIn(0f, 1f)
                 val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
                 // FLAG 0 — no system volume UI flash; this row IS the volume UI.
-                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, (clamped * max).roundToInt(), 0)
+                runCatching {
+                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, (clamped * max).roundToInt(), 0)
+                }
                 // Reflect immediately rather than waiting on the next poll tick, so the slider
                 // doesn't lag behind the finger.
                 fraction = clamped
