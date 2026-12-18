@@ -19,7 +19,8 @@ import kotlin.time.ExperimentalTime
 object FastPageCache {
     private const val HOME_TTL_MS = 5L * 60L * 1000L
     private const val DETAIL_TTL_MS = 10L * 60L * 1000L
-    private const val MAX_ENTRIES = 120
+    private const val HOME_MAX_ENTRIES = 6
+    private const val MAX_ENTRIES = 24
     private val cacheLock = Any()
 
     private data class Entry<T>(
@@ -72,9 +73,10 @@ object FastPageCache {
         map: LinkedHashMap<String, Entry<T>>,
         key: String,
         value: T,
+        maxEntries: Int = MAX_ENTRIES,
     ) = platformSynchronized(cacheLock) {
         map.remove(key)
-        if (map.size >= MAX_ENTRIES) {
+        if (map.size >= maxEntries) {
             val oldest = map.keys.firstOrNull()
             if (oldest != null) map.remove(oldest)
         }
@@ -86,7 +88,7 @@ object FastPageCache {
     fun putHome(
         key: String,
         snapshot: HomeSnapshot,
-    ) = putBounded(homeCache, key, snapshot)
+    ) = putBounded(homeCache, key, snapshot, maxEntries = HOME_MAX_ENTRIES)
 
     suspend fun loadHomeFromDisk(key: String): HomeDiskCache.ReadResult? = HomeDiskCache.load(key)
 

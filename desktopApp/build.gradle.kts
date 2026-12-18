@@ -151,15 +151,16 @@ compose.desktop {
         mainClass = "com.maxrave.simpmusic.MainKt"
         jvmArgs += listOf(
             "--add-opens=java.base/java.nio=ALL-UNNAMED",
-            // Balanced G1GC heap headroom (768 MB max) avoids Full GC / Old-Gen thrashing on 2-core Windows
-            // while keeping idle footprint low and pause targets under 20 ms.
-            "-Xms64m",
-            "-Xmx768m",
+            // Balanced G1GC heap headroom (512 MB max) with fast periodic uncommit keeps idle
+            // RSS/CPU low while keeping pause targets under 20 ms.
+            "-Xms48m",
+            "-Xmx512m",
             "-XX:MinHeapFreeRatio=15",
-            "-XX:MaxHeapFreeRatio=40",
+            "-XX:MaxHeapFreeRatio=30",
             "-XX:+UseG1GC",
-            "-XX:G1PeriodicGCInterval=60000",
+            "-XX:G1PeriodicGCInterval=15000",
             "-XX:MaxGCPauseMillis=20",
+            "-XX:SoftRefLRUPolicyMSPerMB=50",
             "-XX:+CompactStrings",
             "-XX:ReservedCodeCacheSize=128m",
             "-XX:InitialCodeCacheSize=24m",

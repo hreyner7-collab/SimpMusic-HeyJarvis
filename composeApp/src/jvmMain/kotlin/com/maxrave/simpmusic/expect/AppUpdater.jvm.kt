@@ -2,6 +2,9 @@ package com.maxrave.simpmusic.expect
 
 import com.maxrave.domain.data.model.update.UpdateData
 import com.maxrave.simpmusic.utils.VersionManager
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -18,10 +21,13 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URI
+import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.ZipInputStream
 import kotlin.system.exitProcess
 
@@ -31,6 +37,10 @@ actual object AppUpdater {
     actual val state: StateFlow<AppUpdateState> = _state.asStateFlow()
 
     private var activeJob: Job? = null
+    @Volatile private var cachedRelease: Pair<Long, UpdateData>? = null
+    private const val RELEASE_CACHE_TTL_MS = 60_000L
+    private const val PARALLEL_STREAMS = 8
+    private const val IO_BUFFER_BYTES = 256 * 1024
 
     actual fun resetState() {
         if (activeJob?.isActive != true) {
@@ -118,9 +128,9 @@ actual object AppUpdater {
                         "-ExecutionPolicy",
                         "Bypass",
                         "-Command",
-                        "Start-Sleep -Milliseconds 400; Start-Process -FilePath '${installerExe.absolutePath.replace("'", "''")}' -ArgumentList '--silent', '--dir=\"${installDir.absolutePath}\"'",
+                        "Start-Sleep -Milliseconds 180; Start-Process -FilePath '${installerExe.absolutePath.replace("'", "''")}' -ArgumentList '--silent', '--dir=\"${installDir.absolutePath}\"'",
                     ).start()
-                    Thread.sleep(300)
+                    Thread.sleep(120)
                     Runtime.getRuntime().halt(0)
                     return@launch
                 }
@@ -217,6 +227,10 @@ actual object AppUpdater {
 
     actual suspend fun latestRelease(): UpdateData? =
         withContext(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            cachedRelease?.let { (ts, data) ->
+                if (now - ts < RELEASE_CACHE_TTL_MS) return@withContext data
+            }
             runCatching {
                 val atomTag =
                     runCatching {
@@ -227,7 +241,7 @@ actual object AppUpdater {
                 } else {
                     fetchBestWindowsRelease()?.toUpdateData()
                 }
-            }.getOrNull()
+            }.getOrNull()?.also { cachedRelease = now to it }
         }
 
     /**
@@ -260,14 +274,26 @@ actual object AppUpdater {
         return File(localAppData, "Programs\\SimpMusic-Jarvis")
     }
 
-    private fun openFollowingRedirects(url: String): HttpURLConnection {
+    private fun openFollowingRedirects(
+        url: String,
+        method: String = "GET",
+        rangeHeader: String? = null,
+        acceptIdentity: Boolean = false,
+    ): Pair<String, HttpURLConnection> {
         var current = url
         repeat(6) {
             val conn = (URI(current).toURL().openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
-                connectTimeout = 20_000
-                readTimeout = 60_000
+                requestMethod = method
+                connectTimeout = 8_000
+                readTimeout = 30_000
                 setRequestProperty("User-Agent", "SimpMusic-HeyJarvis-Updater")
+                if (acceptIdentity) {
+                    setRequestProperty("Accept-Encoding", "identity")
+                }
+                if (rangeHeader != null) {
+                    setRequestProperty("Range", rangeHeader)
+                }
                 if (current.contains("api.github.com")) {
                     setRequestProperty("Accept", "application/vnd.github+json")
                 }
@@ -283,14 +309,14 @@ actual object AppUpdater {
                     conn.disconnect()
                     throw IllegalStateException("HTTP $code while fetching update")
                 }
-                return conn
+                return current to conn
             }
         }
         throw IllegalStateException("Too many redirects while fetching update")
     }
 
     private fun fetchText(url: String): String {
-        val conn = openFollowingRedirects(url)
+        val (_, conn) = openFollowingRedirects(url)
         return try {
             conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         } finally {
@@ -298,33 +324,113 @@ actual object AppUpdater {
         }
     }
 
-    private fun downloadFile(url: String, dest: File, onProgress: (Int) -> Unit) {
-        val conn = openFollowingRedirects(url)
-        try {
-            val total = conn.contentLengthLong
-            var readTotal = 0L
-            var lastPct = -1
-            conn.inputStream.use { input ->
-                FileOutputStream(dest).use { output ->
-                    val buf = ByteArray(64 * 1024)
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n <= 0) break
-                        output.write(buf, 0, n)
-                        readTotal += n
-                        val pct = if (total > 0L) ((readTotal * 100L) / total).toInt().coerceIn(0, 100) else 0
-                        if (pct != lastPct) {
-                            lastPct = pct
-                            onProgress(pct)
+    private suspend fun downloadFile(url: String, dest: File, onProgress: (Int) -> Unit) =
+        withContext(Dispatchers.IO) {
+            val tempFile = File(dest.parentFile, "${dest.name}.part")
+            if (tempFile.exists()) tempFile.delete()
+            val probe = runCatching { openFollowingRedirects(url, method = "HEAD", acceptIdentity = true) }.getOrNull()
+            val resolvedUrl: String
+            val totalLength: Long
+            val supportsRange: Boolean
+            if (probe != null) {
+                resolvedUrl = probe.first
+                totalLength = probe.second.contentLengthLong
+                supportsRange = probe.second.getHeaderField("Accept-Ranges")?.contains("bytes", ignoreCase = true) == true
+                probe.second.disconnect()
+            } else {
+                resolvedUrl = url
+                totalLength = -1L
+                supportsRange = false
+            }
+
+            val ranges = if (supportsRange) splitIntoByteRanges(totalLength, PARALLEL_STREAMS) else emptyList()
+            val parallelOk =
+                if (ranges.isNotEmpty()) {
+                    runCatching {
+                        RandomAccessFile(tempFile, "rw").use { it.setLength(totalLength) }
+                        val downloaded = AtomicLong(0L)
+                        val lastPct = AtomicLong(-1L)
+                        val lastEmitMs = AtomicLong(0L)
+                        coroutineScope {
+                            ranges.map { range ->
+                                async(Dispatchers.IO) {
+                                    val (_, conn) =
+                                        openFollowingRedirects(
+                                            resolvedUrl,
+                                            rangeHeader = "bytes=${range.start}-${range.end}",
+                                            acceptIdentity = true,
+                                        )
+                                    try {
+                                        if (conn.responseCode != HttpURLConnection.HTTP_PARTIAL) {
+                                            throw IllegalStateException("Server did not honor Range header")
+                                        }
+                                        conn.inputStream.use { input ->
+                                            RandomAccessFile(tempFile, "rw").use { raf ->
+                                                raf.seek(range.start)
+                                                val buf = ByteArray(IO_BUFFER_BYTES)
+                                                while (true) {
+                                                    val n = input.read(buf)
+                                                    if (n <= 0) break
+                                                    raf.write(buf, 0, n)
+                                                    val soFar = downloaded.addAndGet(n.toLong())
+                                                    val pct = ((soFar * 100L) / totalLength).toInt().coerceIn(0, 100)
+                                                    val now = System.currentTimeMillis()
+                                                    if (pct.toLong() != lastPct.get() && (now - lastEmitMs.get() >= 80L || pct >= 100)) {
+                                                        lastPct.set(pct.toLong())
+                                                        lastEmitMs.set(now)
+                                                        onProgress(pct)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } finally {
+                                        conn.disconnect()
+                                    }
+                                }
+                            }.awaitAll()
+                        }
+                    }.isSuccess
+                } else {
+                    false
+                }
+
+            if (!parallelOk) {
+                if (tempFile.exists()) tempFile.delete()
+                val (_, conn) = openFollowingRedirects(resolvedUrl, acceptIdentity = true)
+                try {
+                    val total = conn.contentLengthLong
+                    var readTotal = 0L
+                    var lastPct = -1
+                    var lastEmitMs = 0L
+                    conn.inputStream.use { input ->
+                        BufferedOutputStream(FileOutputStream(tempFile), IO_BUFFER_BYTES).use { output ->
+                            val buf = ByteArray(IO_BUFFER_BYTES)
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n <= 0) break
+                                output.write(buf, 0, n)
+                                readTotal += n
+                                val pct = if (total > 0L) ((readTotal * 100L) / total).toInt().coerceIn(0, 100) else 0
+                                val now = System.currentTimeMillis()
+                                if (pct != lastPct && (now - lastEmitMs >= 80L || pct >= 100)) {
+                                    lastPct = pct
+                                    lastEmitMs = now
+                                    onProgress(pct)
+                                }
+                            }
                         }
                     }
+                } finally {
+                    conn.disconnect()
                 }
             }
+            if (dest.exists()) dest.delete()
+            if (!tempFile.renameTo(dest)) {
+                tempFile.copyTo(dest, overwrite = true)
+                tempFile.delete()
+            }
             onProgress(100)
-        } finally {
-            conn.disconnect()
         }
-    }
 
     private fun extractZip(zipFile: File, targetDir: File) {
         val canonicalTarget = targetDir.canonicalPath + File.separator

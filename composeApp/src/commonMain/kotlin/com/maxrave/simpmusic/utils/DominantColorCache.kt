@@ -36,8 +36,8 @@ object DominantColorCache {
             runCatching {
                 httpClient.get(url).readRawBytes()
             }.getOrNull() ?: return null
-        // Skip caching oversized images to avoid retaining megabytes in heap on low-RAM hardware.
-        if (fetched.size <= 512 * 1024) {
+        // Skip caching oversized images to avoid retaining megabytes in heap; dominant color only needs small thumbnails.
+        if (fetched.size <= 128 * 1024) {
             mutex.withLock {
                 if (byteCache.size >= maxEntries) {
                     val oldestKey = byteCache.entries.firstOrNull()?.key

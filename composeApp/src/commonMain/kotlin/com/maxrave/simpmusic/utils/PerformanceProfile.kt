@@ -67,9 +67,9 @@ fun resolvePerformanceSettings(
                 reduceAnimations = true,
                 enableShimmer = false,
                 enableLyricsBlur = false,
-                unfocusedFps = 10,
-                coilMemoryCachePercent = 0.08,
-                imageMaxConcurrentRequests = 12,
+                unfocusedFps = 5,
+                coilMemoryCachePercent = 0.06,
+                imageMaxConcurrentRequests = 8,
             )
 
         PerformanceMode.BALANCED ->
@@ -81,9 +81,9 @@ fun resolvePerformanceSettings(
                 reduceAnimations = false,
                 enableShimmer = true,
                 enableLyricsBlur = false,
-                unfocusedFps = 15,
-                coilMemoryCachePercent = 0.14,
-                imageMaxConcurrentRequests = 24,
+                unfocusedFps = 8,
+                coilMemoryCachePercent = 0.09,
+                imageMaxConcurrentRequests = 16,
             )
 
         PerformanceMode.FULL_VISUALS ->
@@ -95,9 +95,9 @@ fun resolvePerformanceSettings(
                 reduceAnimations = false,
                 enableShimmer = true,
                 enableLyricsBlur = true,
-                unfocusedFps = 30,
-                coilMemoryCachePercent = 0.20,
-                imageMaxConcurrentRequests = 48,
+                unfocusedFps = 15,
+                coilMemoryCachePercent = 0.12,
+                imageMaxConcurrentRequests = 24,
             )
     }
 }

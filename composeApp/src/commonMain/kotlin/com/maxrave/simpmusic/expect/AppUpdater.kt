@@ -11,6 +11,31 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 
+internal data class ByteRange(
+    val start: Long,
+    val end: Long,
+)
+
+/**
+ * Splits [totalBytes] into up to [maxChunks] contiguous inclusive byte ranges for parallel HTTP Range downloads.
+ * Returns empty when the file is too small to benefit from parallel streams.
+ */
+internal fun splitIntoByteRanges(
+    totalBytes: Long,
+    maxChunks: Int,
+    minChunkBytes: Long = 1L * 1024L * 1024L,
+): List<ByteRange> {
+    if (totalBytes < minChunkBytes * 2L || maxChunks <= 1) return emptyList()
+    val chunks = maxChunks.coerceAtMost((totalBytes / minChunkBytes).toInt().coerceAtLeast(1))
+    if (chunks <= 1) return emptyList()
+    val chunkSize = totalBytes / chunks
+    return List(chunks) { idx ->
+        val start = idx * chunkSize
+        val end = if (idx == chunks - 1) totalBytes - 1L else start + chunkSize - 1L
+        ByteRange(start = start, end = end)
+    }
+}
+
 sealed interface AppUpdateState {
     data object Idle : AppUpdateState
     data object Checking : AppUpdateState

@@ -143,4 +143,22 @@ class AppUpdaterSelectionTest {
             buildDirectAssetForTag(androidTag!!, UpdatePlatform.ANDROID)?.downloadUrl,
         )
     }
+
+    @Test
+    fun splitIntoByteRangesCoversFullFileWithoutGapsOrOverlaps() {
+        val total = 75L * 1024L * 1024L + 137L
+        val ranges = splitIntoByteRanges(total, maxChunks = 8)
+        assertEquals(8, ranges.size)
+        assertEquals(0L, ranges.first().start)
+        assertEquals(total - 1L, ranges.last().end)
+        for (i in 1 until ranges.size) {
+            assertEquals(ranges[i - 1].end + 1L, ranges[i].start)
+        }
+    }
+
+    @Test
+    fun splitIntoByteRangesSkipsSmallFiles() {
+        assertEquals(emptyList(), splitIntoByteRanges(512L * 1024L, maxChunks = 8))
+        assertEquals(emptyList(), splitIntoByteRanges(10L * 1024L * 1024L, maxChunks = 1))
+    }
 }

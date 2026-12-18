@@ -11,4 +11,4 @@ internal actual fun createDominantColorHttpClient(): HttpClient =
         }
     }
 
-internal actual fun dominantColorMaxCacheEntries(): Int = 128
+internal actual fun dominantColorMaxCacheEntries(): Int = 24

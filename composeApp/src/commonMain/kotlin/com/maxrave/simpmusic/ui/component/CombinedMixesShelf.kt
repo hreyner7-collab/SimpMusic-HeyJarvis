@@ -306,6 +306,7 @@ private fun MixThumbImage(
             ImageRequest
                 .Builder(context)
                 .data(url)
+                .size(256)
                 .diskCachePolicy(CachePolicy.ENABLED)
                 .diskCacheKey(url)
                 .crossfade(true)
