@@ -81,6 +81,7 @@ import simpmusic.composeapp.generated.resources.smart_downloads_downloading
 import simpmusic.composeapp.generated.resources.smart_downloads_waiting_for_wifi
 import simpmusic.composeapp.generated.resources.warning
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.abs
 import kotlin.time.Clock
 
 class SettingsViewModel(
@@ -122,7 +123,16 @@ class SettingsViewModel(
     val dynamicLoudnessEnabled: kotlinx.coroutines.flow.Flow<Boolean> =
         dataStoreManager.dynamicLoudnessEnabled.map { it == DataStoreManager.Values.TRUE }
     val activeAutoEqLabel: kotlinx.coroutines.flow.Flow<String> =
-        dataStoreManager.equalizerAutoEqProfile.map { it.substringBefore("\n") }
+        combine(
+            dataStoreManager.equalizerAutoEqProfile,
+            dataStoreManager.equalizerBands,
+        ) { profile, bandsStr ->
+            val parsed = bandsStr.split(",").mapNotNull { it.trim().toFloatOrNull() }
+            val bands = List(EQUALIZER_BAND_COUNT) { parsed.getOrElse(it) { 0f } }
+            com.maxrave.simpmusic.ui.screen.home
+                .autoEqLabelFor(profile, bands)
+                .orEmpty()
+        }
     private var _skipSilent: MutableStateFlow<String?> = MutableStateFlow(null)
     val skipSilent: StateFlow<String?> = _skipSilent
     private var _savedPlaybackState: MutableStateFlow<String?> = MutableStateFlow(null)
@@ -295,25 +305,41 @@ class SettingsViewModel(
         getHelpBuildLyricsDatabase()
     }
 
+    private var dataCollectorsStarted = false
+    private var proxyCollectorsStarted = false
+
     fun getAudioSessionId() = mediaPlayerHandler.player.audioSessionId
 
+    fun refreshCacheSizes() {
+        getPlayerCacheSize()
+        getDownloadedCacheSize()
+        getCanvasCache()
+        viewModelScope.launch {
+            calculateDataFraction(
+                cacheRepository,
+            )?.let {
+                _fraction.value = it
+            }
+        }
+    }
+
     fun getData() {
+        refreshCacheSizes()
+        getLastCheckForUpdate()
+        getSponsorBlockEnabled()
+        getSponsorBlockCategories()
+        if (dataCollectorsStarted) return
+        dataCollectorsStarted = true
         getLocation()
         getLanguage()
         getQuality()
-        getPlayerCacheSize()
-        getDownloadedCacheSize()
         getPlayerCacheLimit()
         getLoggedIn()
         getNormalizeVolume()
         getSkipSilent()
         getSavedPlaybackState()
         getSendBackToGoogle()
-        getLastCheckForUpdate()
-        getSponsorBlockEnabled()
-        getSponsorBlockCategories()
         getTranslationLanguage()
-        getYoutubeSubtitleLanguage()
         getLyricsProvider()
         getLyricsOffsetMs()
         getUseTranslation()
@@ -328,7 +354,6 @@ class SettingsViewModel(
         getSpotifyCanvas()
         getAMAnimatedArtwork()
         getUsingProxy()
-        getCanvasCache()
         getAutoCheckUpdate()
         getAIProvider()
         getAIApiKey()
@@ -362,13 +387,6 @@ class SettingsViewModel(
         getAutoBackupFrequency()
         getAutoBackupMaxFiles()
         getAutoBackupLastTime()
-        viewModelScope.launch {
-            calculateDataFraction(
-                cacheRepository,
-            )?.let {
-                _fraction.value = it
-            }
-        }
     }
 
     private fun getLocalTrackingEnabled() {
@@ -382,7 +400,6 @@ class SettingsViewModel(
     fun setLocalTrackingEnabled(enabled: Boolean) {
         viewModelScope.launch {
             dataStoreManager.setLocalTrackingEnabled(enabled)
-            getLocalTrackingEnabled()
         }
     }
 
@@ -397,7 +414,6 @@ class SettingsViewModel(
     fun setBlogNotificationEnabled(enabled: Boolean) {
         viewModelScope.launch {
             dataStoreManager.setBlogNotificationEnabled(enabled)
-            getBlogNotificationEnabled()
         }
     }
 
@@ -412,7 +428,6 @@ class SettingsViewModel(
     fun setDownloadQuality(quality: String) {
         viewModelScope.launch {
             dataStoreManager.setDownloadQuality(quality)
-            getDownloadQuality()
         }
     }
 
@@ -433,7 +448,6 @@ class SettingsViewModel(
             if (VIDEO_QUALITY.items.contains(quality)) {
                 dataStoreManager.setVideoDownloadQuality(quality)
             }
-            getVideoDownloadQuality()
         }
     }
 
@@ -448,7 +462,6 @@ class SettingsViewModel(
     fun setKeepYouTubePlaylistOffline(keep: Boolean) {
         viewModelScope.launch {
             dataStoreManager.setKeepYouTubePlaylistOffline(keep)
-            getKeepYouTubePlaylistOffline()
         }
     }
 
@@ -463,7 +476,6 @@ class SettingsViewModel(
     fun setCombineLocalAndYouTubeLiked(combine: Boolean) {
         viewModelScope.launch {
             dataStoreManager.setCombineLocalAndYouTubeLiked(combine)
-            getCombineLocalAndYouTubeLiked()
         }
     }
 
@@ -478,7 +490,6 @@ class SettingsViewModel(
     fun setCrossfadeEnabled(enabled: Boolean) {
         viewModelScope.launch {
             dataStoreManager.setCrossfadeEnabled(enabled)
-            getCrossfadeEnabled()
         }
     }
 
@@ -493,7 +504,6 @@ class SettingsViewModel(
     fun setCrossfadeDuration(duration: Int) {
         viewModelScope.launch {
             dataStoreManager.setCrossfadeDuration(duration)
-            getCrossfadeDuration()
         }
     }
 
@@ -508,7 +518,6 @@ class SettingsViewModel(
     fun setCrossfadeDjMode(enabled: Boolean) {
         viewModelScope.launch {
             dataStoreManager.setCrossfadeDjMode(enabled)
-            getCrossfadeDjMode()
         }
     }
 
@@ -646,8 +655,6 @@ class SettingsViewModel(
             // would both strand the user (the toggle greys out when logged out) and let the player keep
             // a dead RPC alive (issue #2157). The existing richPresenceEnabled collector refreshes the UI.
             dataStoreManager.setRichPresenceEnabled(false)
-            delay(100)
-            getDiscordLoggedIn()
         }
     }
 
@@ -662,8 +669,6 @@ class SettingsViewModel(
     fun setDiscordRichPresenceEnabled(enabled: Boolean) {
         viewModelScope.launch {
             dataStoreManager.setRichPresenceEnabled(enabled)
-            delay(100)
-            getDiscordRichPresenceEnabled()
         }
     }
 
@@ -678,7 +683,6 @@ class SettingsViewModel(
     fun setExplicitContentEnabled(enabled: Boolean) {
         viewModelScope.launch {
             dataStoreManager.setExplicitContentEnabled(enabled)
-            getExplicitContentEnabled()
         }
     }
 
@@ -693,7 +697,6 @@ class SettingsViewModel(
     fun setEnableLiquidGlass(enableLiquidGlass: Boolean) {
         viewModelScope.launch {
             dataStoreManager.setEnableLiquidGlass(enableLiquidGlass)
-            getEnableLiquidGlass()
         }
     }
 
@@ -708,7 +711,6 @@ class SettingsViewModel(
     fun setUpdateChannel(channel: String) {
         viewModelScope.launch {
             dataStoreManager.setUpdateChannel(channel)
-            getUpdateChannel()
         }
     }
 
@@ -723,7 +725,6 @@ class SettingsViewModel(
     fun setBackupDownloaded(backupDownloaded: Boolean) {
         viewModelScope.launch {
             dataStoreManager.setBackupDownloaded(backupDownloaded)
-            getBackupDownloaded()
         }
     }
 
@@ -739,7 +740,6 @@ class SettingsViewModel(
     fun setAutoBackupEnabled(enabled: Boolean) {
         viewModelScope.launch {
             dataStoreManager.setAutoBackupEnabled(enabled)
-            getAutoBackupEnabled()
         }
     }
 
@@ -754,7 +754,6 @@ class SettingsViewModel(
     fun setAutoBackupFrequency(frequency: String) {
         viewModelScope.launch {
             dataStoreManager.setAutoBackupFrequency(frequency)
-            getAutoBackupFrequency()
         }
     }
 
@@ -769,7 +768,6 @@ class SettingsViewModel(
     fun setAutoBackupMaxFiles(max: Int) {
         viewModelScope.launch {
             dataStoreManager.setAutoBackupMaxFiles(max)
-            getAutoBackupMaxFiles()
         }
     }
 
@@ -794,14 +792,12 @@ class SettingsViewModel(
     fun setContributorName(name: String) {
         viewModelScope.launch {
             dataStoreManager.setContributorLyricsDatabase(name to contributor.value.second)
-            getContributorNameAndEmail()
         }
     }
 
     fun setContributorEmail(email: String) {
         viewModelScope.launch {
             dataStoreManager.setContributorLyricsDatabase(contributor.value.first to email)
-            getContributorNameAndEmail()
         }
     }
 
@@ -816,7 +812,6 @@ class SettingsViewModel(
     fun setCustomModelId(modelId: String) {
         viewModelScope.launch {
             dataStoreManager.setCustomModelId(modelId)
-            getCustomModelId()
         }
     }
 
@@ -831,7 +826,6 @@ class SettingsViewModel(
     fun setCustomOpenAIBaseUrl(baseUrl: String) {
         viewModelScope.launch {
             dataStoreManager.setCustomOpenAIBaseUrl(baseUrl)
-            getCustomOpenAIBaseUrl()
         }
     }
 
@@ -846,7 +840,6 @@ class SettingsViewModel(
     fun setCustomOpenAIHeaders(headers: String) {
         viewModelScope.launch {
             dataStoreManager.setCustomOpenAIHeaders(headers)
-            getCustomOpenAIHeaders()
         }
     }
 
@@ -861,7 +854,6 @@ class SettingsViewModel(
     fun setAIProvider(provider: String) {
         viewModelScope.launch {
             dataStoreManager.setAIProvider(provider)
-            getAIProvider()
         }
     }
 
@@ -876,7 +868,6 @@ class SettingsViewModel(
     fun setAITranslation(useAITranslation: Boolean) {
         viewModelScope.launch {
             dataStoreManager.setUseAITranslation(useAITranslation)
-            getAITranslation()
         }
     }
 
@@ -900,7 +891,6 @@ class SettingsViewModel(
             if (apiKey.isEmpty()) {
                 dataStoreManager.setUseAITranslation(false)
             }
-            getAIApiKey()
         }
     }
 
@@ -915,7 +905,6 @@ class SettingsViewModel(
     fun setAutoCheckUpdate(autoCheckUpdate: Boolean) {
         viewModelScope.launch {
             dataStoreManager.setAutoCheckForUpdates(autoCheckUpdate)
-            getAutoCheckUpdate()
         }
     }
 
@@ -974,12 +963,13 @@ class SettingsViewModel(
     fun setUsingProxy(usingProxy: Boolean) {
         viewModelScope.launch {
             dataStoreManager.setUsingProxy(usingProxy)
-            getUsingProxy()
-            getProxy()
+            if (usingProxy) getProxy()
         }
     }
 
     private fun getProxy() {
+        if (proxyCollectorsStarted) return
+        proxyCollectorsStarted = true
         viewModelScope.launch {
             val host =
                 launch {
@@ -1074,7 +1064,6 @@ class SettingsViewModel(
     fun setTranslationLanguage(language: String) {
         viewModelScope.launch {
             dataStoreManager.setTranslationLanguage(language)
-            getTranslationLanguage()
         }
     }
 
@@ -1106,7 +1095,6 @@ class SettingsViewModel(
     fun setUseTranslation(useTranslation: Boolean) {
         viewModelScope.launch {
             dataStoreManager.setEnableTranslateLyric(useTranslation)
-            getUseTranslation()
         }
     }
 
@@ -1121,7 +1109,6 @@ class SettingsViewModel(
     fun setLyricsProvider(provider: String) {
         viewModelScope.launch {
             dataStoreManager.setLyricsProvider(provider)
-            getLyricsProvider()
         }
     }
 
@@ -1180,7 +1167,6 @@ class SettingsViewModel(
     fun changeLocation(location: String) {
         viewModelScope.launch {
             dataStoreManager.setLocation(location)
-            getLocation()
         }
     }
 
@@ -1218,7 +1204,6 @@ class SettingsViewModel(
     fun setPlayVideoInsteadOfAudio(playVideoInsteadOfAudio: Boolean) {
         viewModelScope.launch {
             dataStoreManager.setWatchVideoInsteadOfPlayingAudio(playVideoInsteadOfAudio)
-            getPlayVideoInsteadOfAudio()
         }
     }
 
@@ -1253,7 +1238,7 @@ class SettingsViewModel(
     fun setSponsorBlockCategories(list: ArrayList<String>) {
         log("setSponsorBlockCategories: $list", LogLevel.WARN)
         viewModelScope.launch {
-            runBlocking(Dispatchers.IO) {
+            withContext(Dispatchers.IO) {
                 dataStoreManager.setSponsorBlockCategories(list)
             }
             getSponsorBlockCategories()
@@ -1276,7 +1261,6 @@ class SettingsViewModel(
             if (VIDEO_QUALITY.items.contains(item)) {
                 dataStoreManager.setVideoQuality(item)
             }
-            getVideoQuality()
         }
     }
 
@@ -1284,7 +1268,6 @@ class SettingsViewModel(
         viewModelScope.launch {
             log("changeQuality: $qualityItem")
             dataStoreManager.setQuality(qualityItem ?: QUALITY.items.first().toString())
-            getQuality()
         }
     }
 
@@ -1439,7 +1422,6 @@ class SettingsViewModel(
         viewModelScope.launch {
             dataStoreManager.putString(SELECTED_LANGUAGE, code)
             Logger.w("SettingsViewModel", "changeLanguage: $code")
-            getLanguage()
             changeLanguageNative(code)
         }
     }
@@ -1455,7 +1437,6 @@ class SettingsViewModel(
     fun setNormalizeVolume(normalizeVolume: Boolean) {
         viewModelScope.launch {
             dataStoreManager.setNormalizeVolume(normalizeVolume)
-            getNormalizeVolume()
         }
     }
 
@@ -1473,19 +1454,28 @@ class SettingsViewModel(
 
     fun applyGalaxyBuds3ProAutoEq() {
         viewModelScope.launch {
-            val label = "Samsung Galaxy Buds3 Pro (Harman)"
+            val label = GALAXY_BUDS3_PRO_AUTOEQ_LABEL
+            // Calibrated 10-band ISO octave AutoEQ (31..16k Hz) for Galaxy Buds3 Pro dual-amp drivers:
+            // tames 62-125 Hz mid-bass warmth and 4-8 kHz planar peak, lifts 2 kHz vocal clarity.
+            val bands = GALAXY_BUDS3_PRO_AUTOEQ_BANDS
             val currentLabel = dataStoreManager.equalizerAutoEqProfile.first().substringBefore("\n")
-            if (currentLabel == label && dataStoreManager.equalizerEnabled.first() == DataStoreManager.Values.TRUE) {
+            val eqEnabled = dataStoreManager.equalizerEnabled.first() == DataStoreManager.Values.TRUE
+            val currentBands =
+                dataStoreManager.equalizerBands
+                    .first()
+                    .split(",")
+                    .mapNotNull { it.trim().toFloatOrNull() }
+            val bandsMatch =
+                bands.indices.all { i -> abs(bands[i] - currentBands.getOrElse(i) { 0f }) < 0.01f }
+            if (eqEnabled && currentLabel == label && bandsMatch) {
                 dataStoreManager.setEqualizerEnabled(false)
                 dataStoreManager.setEqualizerAutoEqProfile("", emptyList())
                 makeToast("Galaxy Buds3 Pro AutoEQ disabled")
             } else {
-                // Calibrated 10-band ISO octave AutoEQ (31..16k Hz) for Galaxy Buds3 Pro dual-amp drivers:
-                // tames 62-125 Hz mid-bass warmth and 4-8 kHz planar peak, lifts 2 kHz vocal clarity.
-                val bands = listOf(-1.5f, -2.2f, -1.8f, -0.6f, 0.4f, 0.6f, 1.8f, -1.4f, -1.6f, 0.8f)
-                dataStoreManager.setEqualizerAutoEqProfile(label, bands)
-                dataStoreManager.setEqualizerBands(bands)
+                // Preamp before bands so boosted frequencies never briefly run on stale 0 dB headroom.
                 dataStoreManager.setEqualizerPreamp(-1.8f)
+                dataStoreManager.setEqualizerBands(bands)
+                dataStoreManager.setEqualizerAutoEqProfile(label, bands)
                 dataStoreManager.setEqualizerEnabled(true)
                 makeToast("Galaxy Buds3 Pro AutoEQ enabled")
             }
@@ -1503,7 +1493,6 @@ class SettingsViewModel(
     fun setSendBackToGoogle(sendBackToGoogle: Boolean) {
         viewModelScope.launch {
             dataStoreManager.setSendBackToGoogle(sendBackToGoogle)
-            getSendBackToGoogle()
         }
     }
 
@@ -1518,7 +1507,6 @@ class SettingsViewModel(
     fun setSkipSilent(skip: Boolean) {
         viewModelScope.launch {
             dataStoreManager.setSkipSilent(skip)
-            getSkipSilent()
         }
     }
 
@@ -1533,7 +1521,6 @@ class SettingsViewModel(
     fun setSavedPlaybackState(savedPlaybackState: Boolean) {
         viewModelScope.launch {
             dataStoreManager.setSaveStateOfPlayback(savedPlaybackState)
-            getSavedPlaybackState()
         }
     }
 
@@ -1548,7 +1535,6 @@ class SettingsViewModel(
     fun setPlayerCacheLimit(size: Int) {
         viewModelScope.launch {
             dataStoreManager.setMaxSongCacheSize(size)
-            getPlayerCacheLimit()
         }
     }
 
@@ -1626,10 +1612,8 @@ class SettingsViewModel(
             val currentAuthUser = dataStoreManager.authUser.first()
             val currentLoggedIn = dataStoreManager.loggedIn.first() == DataStoreManager.TRUE
             try {
-                runBlocking {
-                    dataStoreManager.setCookie(cookie, "")
-                    dataStoreManager.setLoggedIn(true)
-                }
+                dataStoreManager.setCookie(cookie, "")
+                dataStoreManager.setLoggedIn(true)
                 accountRepository
                     .getAccountInfo(
                         cookie,
@@ -1689,23 +1673,18 @@ class SettingsViewModel(
                     dataStoreManager.setCookie(cookie, accountInfoList.first().pageId, accountInfoList.first().authUser)
                     Logger.i("Auth", "YouTube: signed in, ${accountInfoList.size} account(s) on this cookie")
                     getAllGoogleAccount()
-                    getLoggedIn()
                     true
                 } ?: run {
                 Logger.w("Auth", "YouTube: sign-in failed, YouTube returned no account for this cookie")
-                runBlocking {
-                    dataStoreManager.setCookie(currentCookie, currentPageId, currentAuthUser)
-                    dataStoreManager.setLoggedIn(currentLoggedIn)
-                }
+                dataStoreManager.setCookie(currentCookie, currentPageId, currentAuthUser)
+                dataStoreManager.setLoggedIn(currentLoggedIn)
                 false
             }
         } catch (e: Exception) {
             e.printStackTrace()
             Logger.e("Auth", "YouTube: sign-in failed: ${e.message}")
-            runBlocking {
-                dataStoreManager.setCookie(currentCookie, currentPageId, currentAuthUser)
-                dataStoreManager.setLoggedIn(currentLoggedIn)
-            }
+            dataStoreManager.setCookie(currentCookie, currentPageId, currentAuthUser)
+            dataStoreManager.setLoggedIn(currentLoggedIn)
             false
         }
     }
@@ -1737,7 +1716,6 @@ class SettingsViewModel(
                 Logger.i("Auth", "YouTube: switched account")
                 delay(500)
                 getAllGoogleAccount()
-                getLoggedIn()
             } else {
                 googleAccounts.value.data?.forEach {
                     accountRepository
@@ -1758,7 +1736,6 @@ class SettingsViewModel(
                 dataStoreManager.setSyncFollowToYouTube(false)
                 delay(500)
                 getAllGoogleAccount()
-                getLoggedIn()
             }
         }
     }
@@ -1776,7 +1753,6 @@ class SettingsViewModel(
             dataStoreManager.setSyncFollowToYouTube(false)
             delay(500)
             getAllGoogleAccount()
-            getLoggedIn()
         }
     }
 
@@ -1818,9 +1794,7 @@ class SettingsViewModel(
                 dataStoreManager.setSpotifyClientTokenExpires(0)
                 dataStoreManager.setSpotifyPersonalToken("")
                 dataStoreManager.setSpotifyPersonalTokenExpires(0)
-                delay(500)
             }
-            getSpotifyLogIn()
         }
     }
 
@@ -2114,7 +2088,6 @@ class SettingsViewModel(
     fun setSpotifyLyrics(loggedIn: Boolean) {
         viewModelScope.launch {
             dataStoreManager.setSpotifyLyrics(loggedIn)
-            getSpotifyLyrics()
         }
     }
 
@@ -2133,7 +2106,6 @@ class SettingsViewModel(
     fun setSpotifyCanvas(loggedIn: Boolean) {
         viewModelScope.launch {
             dataStoreManager.setSpotifyCanvas(loggedIn)
-            getSpotifyCanvas()
         }
     }
 
@@ -2148,7 +2120,6 @@ class SettingsViewModel(
     fun setAMAnimatedArtwork(enabled: Boolean) {
         viewModelScope.launch {
             dataStoreManager.setAMAnimatedArtwork(enabled)
-            getAMAnimatedArtwork()
         }
     }
 
@@ -2165,7 +2136,6 @@ class SettingsViewModel(
     fun setKillServiceOnExit(kill: Boolean) {
         viewModelScope.launch {
             dataStoreManager.setKillServiceOnExit(kill)
-            getKillServiceOnExit()
         }
     }
 
@@ -2180,7 +2150,6 @@ class SettingsViewModel(
     fun setYoutubeSubtitleLanguage(language: String) {
         viewModelScope.launch {
             dataStoreManager.setYoutubeSubtitleLanguage(language)
-            getYoutubeSubtitleLanguage()
         }
     }
 
@@ -2211,7 +2180,6 @@ class SettingsViewModel(
     fun setHelpBuildLyricsDatabase(help: Boolean) {
         viewModelScope.launch {
             dataStoreManager.setHelpBuildLyricsDatabase(help)
-            getHelpBuildLyricsDatabase()
         }
     }
 
@@ -2317,6 +2285,9 @@ expect fun changeLanguageNative(code: String)
 
 /** Number of equalizer bands, matching the ISO centres the desktop backend installs. */
 const val EQUALIZER_BAND_COUNT = 10
+
+const val GALAXY_BUDS3_PRO_AUTOEQ_LABEL = "Samsung Galaxy Buds3 Pro (Harman)"
+val GALAXY_BUDS3_PRO_AUTOEQ_BANDS = listOf(-1.5f, -2.2f, -1.8f, -0.6f, 0.4f, 0.6f, 1.8f, -1.4f, -1.6f, 0.8f)
 
 /** Band centre labels, for display only — the backend owns the actual frequencies. */
 val EQUALIZER_BAND_LABELS = listOf("31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k")

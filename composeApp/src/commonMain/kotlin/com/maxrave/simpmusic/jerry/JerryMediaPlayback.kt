@@ -633,7 +633,7 @@ class JerryMediaPlayback(
     }
 
     override suspend fun next(): Boolean = withContext(Dispatchers.Main.immediate) {
-        if (handler.player.mediaItemCount == 0) false else {
+        if (handler.player.mediaItemCount == 0 || !handler.player.hasNextMediaItem()) false else {
             handler.onPlayerEvent(PlayerEvent.Next)
             true
         }

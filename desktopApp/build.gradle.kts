@@ -158,6 +158,7 @@ compose.desktop {
             "-XX:MinHeapFreeRatio=15",
             "-XX:MaxHeapFreeRatio=40",
             "-XX:+UseG1GC",
+            "-XX:G1PeriodicGCInterval=60000",
             "-XX:MaxGCPauseMillis=20",
             "-XX:+CompactStrings",
             "-XX:ReservedCodeCacheSize=128m",

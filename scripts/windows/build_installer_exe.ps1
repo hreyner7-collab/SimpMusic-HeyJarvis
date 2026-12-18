@@ -265,6 +265,10 @@ namespace SimpMusicInstaller
             // Stop all running SimpMusic processes
             KillRunningSimpMusic();
 
+            if (onStatus != null) onStatus("Cleaning legacy SimpMusic binaries (preserving cache)...");
+            if (onProgress != null) onProgress(12);
+            CleanLegacyLocalAppDataInstall(localAppData, primaryDir);
+
             if (onStatus != null) onStatus("Removing legacy MSIX package if present...");
             if (onProgress != null) onProgress(15);
             RemoveOldMsixIfPresent();
@@ -405,6 +409,37 @@ namespace SimpMusicInstaller
             }
         }
 
+        private static void CleanLegacyLocalAppDataInstall(string localAppData, string primaryDir)
+        {
+            // Older jpackage builds installed binaries into %LOCALAPPDATA%\SimpMusic alongside
+            // rolling_audio_cache. Remove ONLY the legacy app binaries (SimpMusic.exe, app/,
+            // runtime/) and NEVER touch rolling_audio_cache or any other user cache directory.
+            try
+            {
+                string legacyLocalDir = Path.GetFullPath(Path.Combine(localAppData, "SimpMusic"));
+                string primaryFull = Path.GetFullPath(primaryDir);
+                if (string.Equals(legacyLocalDir, primaryFull, StringComparison.OrdinalIgnoreCase)) return;
+                if (!Directory.Exists(legacyLocalDir)) return;
+
+                string legacyExe = Path.Combine(legacyLocalDir, "SimpMusic.exe");
+                if (File.Exists(legacyExe))
+                {
+                    try { File.Delete(legacyExe); } catch { }
+                }
+                string legacyAppDir = Path.Combine(legacyLocalDir, "app");
+                if (Directory.Exists(legacyAppDir))
+                {
+                    try { Directory.Delete(legacyAppDir, true); } catch { }
+                }
+                string legacyRuntimeDir = Path.Combine(legacyLocalDir, "runtime");
+                if (Directory.Exists(legacyRuntimeDir))
+                {
+                    try { Directory.Delete(legacyRuntimeDir, true); } catch { }
+                }
+            }
+            catch { }
+        }
+
         private static void ExtractEntryWithRetry(ZipArchiveEntry entry, string outPath)
         {
             Exception lastEx = null;
@@ -484,12 +519,24 @@ namespace SimpMusicInstaller
                     "  `$lnk.IconLocation = '{2},0'; " +
                     "  `$lnk.Description = 'SimpMusic Hey Jarvis v{4}'; " +
                     "  `$lnk.Save(); " +
+                    "}}; " +
+                    "foreach (`$stale in @('{5}', '{6}')) {{ " +
+                    "  if (Test-Path `$stale) {{ " +
+                    "    `$lnk = `$s.CreateShortcut(`$stale); " +
+                    "    `$lnk.TargetPath = '{2}'; " +
+                    "    `$lnk.WorkingDirectory = '{3}'; " +
+                    "    `$lnk.IconLocation = '{2},0'; " +
+                    "    `$lnk.Description = 'SimpMusic Hey Jarvis v{4}'; " +
+                    "    `$lnk.Save(); " +
+                    "  }} " +
                     "}}",
                     Path.Combine(desktop, "SimpMusic Jarvis.lnk").Replace("'", "''"),
                     Path.Combine(startMenu, "SimpMusic Jarvis.lnk").Replace("'", "''"),
                     exePath.Replace("'", "''"),
                     installDir.Replace("'", "''"),
-                    AppVersion
+                    AppVersion,
+                    Path.Combine(desktop, "SimpMusic.lnk").Replace("'", "''"),
+                    Path.Combine(startMenu, "SimpMusic.lnk").Replace("'", "''")
                 );
                 ProcessStartInfo psi = new ProcessStartInfo("powershell.exe", "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -Command \"" + ps + "\"");
                 psi.CreateNoWindow = true;

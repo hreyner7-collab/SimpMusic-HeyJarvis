@@ -27,10 +27,13 @@ import java.net.URI
 actual fun createWebViewCookieManager(): WebViewCookieManager =
     object : WebViewCookieManager {
         override fun getCookie(url: String): String =
-            CookieHandler
-                .getDefault()
-                .get(URI(url), emptyMap())["Cookie"]
-                ?.joinToString("; ") ?: ""
+            runCatching {
+                CookieHandler
+                    .getDefault()
+                    ?.get(URI(url), emptyMap())
+                    ?.get("Cookie")
+                    ?.joinToString("; ")
+            }.getOrNull() ?: ""
 
         override fun removeAllCookies() {
             CookieHandler.setDefault(

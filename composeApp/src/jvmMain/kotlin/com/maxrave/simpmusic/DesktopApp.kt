@@ -398,10 +398,14 @@ fun runDesktopApp(args: Array<String> = emptyArray()) {
             }
             Divider()
             Item(quitAppString) {
+                runCatching { DesktopJarvis.stop() }
+                runCatching { getKoin().get<com.maxrave.simpmusic.smarthome.WholeHomeAudioManager>().stop() }
+                runCatching { getKoin().get<com.maxrave.simpmusic.alarm.WakeUpAlarmManager>().stop() }
+                runCatching { com.maxrave.simpmusic.dj.DjVoice.stop() }
                 runCatching { getKoin().get<com.maxrave.simpmusic.hotkeys.GlobalHotkeyManager>().stop() }
                 runCatching { getKoin().get<com.maxrave.simpmusic.webremote.LanWebRemoteManager>().stop() }
-                mediaPlayerHandler.release()
-                Sentry.endSession()
+                runCatching { mediaPlayerHandler.release() }
+                runCatching { Sentry.endSession() }
                 exitApplication()
             }
         }
@@ -487,7 +491,10 @@ fun runDesktopApp(args: Array<String> = emptyArray()) {
                         window.toFront()
                         window.requestFocus()
                     } else {
-                        window.toFront()
+                        java.awt.EventQueue.invokeLater {
+                            window.toFront()
+                            window.requestFocus()
+                        }
                     }
                 }
             }

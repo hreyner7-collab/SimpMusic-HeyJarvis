@@ -25,6 +25,8 @@ import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.TimeZone
+import kotlin.concurrent.Volatile
+import kotlin.math.abs
 import kotlin.random.Random
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
@@ -70,10 +72,10 @@ class WakeUpAlarmManager(
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
-    private var started = false
-    private var fadeJob: Job? = null
-    private var scheduledAlarmId: String? = null
-    private var preAlarmVolume: Float? = null
+    @Volatile private var started = false
+    @Volatile private var fadeJob: Job? = null
+    @Volatile private var scheduledAlarmId: String? = null
+    @Volatile private var preAlarmVolume: Float? = null
 
     fun start() {
         if (started) return
@@ -202,15 +204,21 @@ class WakeUpAlarmManager(
         }
         _statusMessage.value = "Snoozed '${active.label}' for ${active.snoozeMinutes} min"
 
+        val restoreVol = preAlarmVolume
+        preAlarmVolume = null
         scope.launch {
             withContext(mainDispatcher) {
                 runCatching { mediaPlayerHandler.player.pause() }
+                restoreVol?.let { previous ->
+                    runCatching { mediaPlayerHandler.player.volume = previous.coerceIn(0f, 1f) }
+                }
             }
         }
     }
 
     fun dismissActiveAlarm(pausePlayback: Boolean = true) {
         val active = _activeRingingAlarm.value
+        val wasMidFade = _currentFadeProgress.value < 1f
         fadeJob?.cancel()
         fadeJob = null
         if (active != null) {
@@ -220,15 +228,24 @@ class WakeUpAlarmManager(
         _currentFadeProgress.value = 0f
         _statusMessage.value = active?.let { "Dismissed '${it.label}'" }
 
+        val restoreVol = preAlarmVolume
+        preAlarmVolume = null
         scope.launch {
             withContext(mainDispatcher) {
                 if (pausePlayback) {
                     runCatching { mediaPlayerHandler.player.pause() }
-                    preAlarmVolume?.let { previous ->
+                    restoreVol?.let { previous ->
                         runCatching { mediaPlayerHandler.player.volume = previous.coerceIn(0f, 1f) }
                     }
+                } else if (wasMidFade) {
+                    // Do not leave volume stranded at 5-12% when dismissing mid-ramp to keep listening.
+                    val target =
+                        restoreVol?.takeIf { it > WakeUpAlarmPlanner.MIN_FADE_START_VOLUME }
+                            ?: active?.targetVolume
+                    target?.let { level ->
+                        runCatching { mediaPlayerHandler.player.volume = level.coerceIn(0f, 1f) }
+                    }
                 }
-                preAlarmVolume = null
             }
         }
     }
@@ -348,6 +365,7 @@ class WakeUpAlarmManager(
                 }
 
                 val startMs = clockNowMs()
+                var lastWrittenVolume = initialVolume
                 while (true) {
                     val elapsedMs = (clockNowMs() - startMs).coerceAtLeast(0L)
                     val volume =
@@ -356,8 +374,22 @@ class WakeUpAlarmManager(
                             totalFadeMs = totalFadeMs,
                             targetVolume = alarm.targetVolume,
                         )
-                    withContext(mainDispatcher) {
-                        runCatching { mediaPlayerHandler.player.volume = volume }
+                    val userOverrode =
+                        withContext(mainDispatcher) {
+                            runCatching {
+                                val actual = mediaPlayerHandler.player.volume
+                                if (abs(actual - lastWrittenVolume) > 0.04f) {
+                                    true
+                                } else {
+                                    mediaPlayerHandler.player.volume = volume
+                                    lastWrittenVolume = volume
+                                    false
+                                }
+                            }.getOrDefault(false)
+                        }
+                    if (userOverrode) {
+                        _currentFadeProgress.value = 1f
+                        break
                     }
                     val progress = (elapsedMs.toFloat() / totalFadeMs.toFloat()).coerceIn(0f, 1f)
                     _currentFadeProgress.value = progress

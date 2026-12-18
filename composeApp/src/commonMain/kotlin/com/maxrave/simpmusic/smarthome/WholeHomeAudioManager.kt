@@ -12,16 +12,21 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.concurrent.Volatile
 import kotlin.random.Random
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
@@ -47,6 +52,9 @@ class WholeHomeAudioManager(
 
     private var lifecycleJob: Job? = null
     private var leaderMirrorJob: Job? = null
+    private val commandMutex = Mutex()
+    @Volatile
+    private var activeSyncJob: Job? = null
 
     fun start() {
         if (lifecycleJob?.isActive == true) return
@@ -190,112 +198,125 @@ class WholeHomeAudioManager(
 
     internal fun handleIncomingCommand(command: WholeHomeGroupCommand) {
         if (command.leaderDeviceId == handoffManager.localDeviceId) return
-        scope.launch {
-            try {
-                when (command.type) {
-                    WholeHomeCommandType.SYNC_PLAY_AT -> {
-                        val snap = command.snapshot ?: return@launch
-                        if (snap.tracks.isEmpty()) return@launch
-                        _state.value =
-                            WholeHomeAudioState(
-                                role = WholeHomeRole.FOLLOWER,
-                                groupId = command.groupId,
-                                groupName = command.groupName,
-                                leaderDeviceName = command.leaderDeviceName,
-                                masterVolume = command.volume ?: _state.value.masterVolume,
-                                statusMessage = "Synced with ${command.leaderDeviceName}",
-                            )
-                        val plan =
-                            WholeHomeSyncMath.computeStartPlan(
-                                snapshotPositionMs = snap.positionMs,
-                                targetStartEpochMs = command.targetStartEpochMs,
-                                nowEpochMs = clockNowMs(),
-                                isPlaying = snap.isPlaying,
-                            )
-                        val tracks = snap.tracks.map { it.toTrack() }
-                        val safeIdx = snap.currentIndex.coerceIn(0, tracks.lastIndex)
-                        val targetTrack = tracks[safeIdx]
-                        val playlistType =
-                            snap.playlistTypeName?.let { runCatching { PlaylistType.valueOf(it) }.getOrNull() }
-                                ?: PlaylistType.PLAYLIST
+        // Cancel superseded SYNC_PLAY_AT jobs before queueing so rapid track skips never
+        // interleave reset()/loadMediaItem()/delay()/seekTo().
+        if (command.type == WholeHomeCommandType.SYNC_PLAY_AT || command.type == WholeHomeCommandType.LEAVE_GROUP) {
+            activeSyncJob?.cancel()
+        }
+        val job =
+            scope.launch {
+                commandMutex.withLock {
+                    try {
+                        when (command.type) {
+                            WholeHomeCommandType.SYNC_PLAY_AT -> {
+                                val snap = command.snapshot ?: return@withLock
+                                if (snap.tracks.isEmpty()) return@withLock
+                                _state.value =
+                                    WholeHomeAudioState(
+                                        role = WholeHomeRole.FOLLOWER,
+                                        groupId = command.groupId,
+                                        groupName = command.groupName,
+                                        leaderDeviceName = command.leaderDeviceName,
+                                        masterVolume = command.volume ?: _state.value.masterVolume,
+                                        statusMessage = "Synced with ${command.leaderDeviceName}",
+                                    )
+                                val plan =
+                                    WholeHomeSyncMath.computeStartPlan(
+                                        snapshotPositionMs = snap.positionMs,
+                                        targetStartEpochMs = command.targetStartEpochMs,
+                                        nowEpochMs = clockNowMs(),
+                                        isPlaying = snap.isPlaying,
+                                    )
+                                val tracks = snap.tracks.map { it.toTrack() }
+                                val safeIdx = snap.currentIndex.coerceIn(0, tracks.lastIndex)
+                                val targetTrack = tracks[safeIdx]
+                                val playlistType =
+                                    snap.playlistTypeName?.let { runCatching { PlaylistType.valueOf(it) }.getOrNull() }
+                                        ?: PlaylistType.PLAYLIST
 
-                        withContext(Dispatchers.Main) {
-                            mediaPlayerHandler.player.crossfadeSuppressed = true
-                            command.volume?.let { mediaPlayerHandler.player.volume = it.coerceIn(0f, 1f) }
-                        }
-                        mediaPlayerHandler.reset()
-                        mediaPlayerHandler.setShuffle(snap.isShuffle)
-                        mediaPlayerHandler.setQueueData(
-                            QueueData.Data(
-                                listTracks = tracks.toCollection(ArrayList()),
-                                firstPlayedTrack = targetTrack,
-                                playlistId = snap.playlistId ?: "WHOLEHOME_${command.groupId}",
-                                playlistName = command.groupName,
-                                playlistType = playlistType,
-                                continuation = null,
-                            ),
-                        )
-                        if (plan.waitDelayMs > 0L) {
-                            delay(plan.waitDelayMs)
-                        }
-                        mediaPlayerHandler.loadMediaItem(
-                            anyTrack = targetTrack,
-                            type = Config.PLAYLIST_CLICK,
-                            index = safeIdx,
-                        )
-                        if (plan.targetPositionMs > 500L) {
-                            delay(350L)
-                            withContext(Dispatchers.Main) {
-                                mediaPlayerHandler.player.seekTo(plan.targetPositionMs)
+                                withContext(Dispatchers.Main) {
+                                    mediaPlayerHandler.player.crossfadeSuppressed = true
+                                    command.volume?.let { mediaPlayerHandler.player.volume = it.coerceIn(0f, 1f) }
+                                }
+                                mediaPlayerHandler.reset()
+                                mediaPlayerHandler.setShuffle(snap.isShuffle)
+                                mediaPlayerHandler.setQueueData(
+                                    QueueData.Data(
+                                        listTracks = tracks.toCollection(ArrayList()),
+                                        firstPlayedTrack = targetTrack,
+                                        playlistId = snap.playlistId ?: "WHOLEHOME_${command.groupId}",
+                                        playlistName = command.groupName,
+                                        playlistType = playlistType,
+                                        continuation = null,
+                                    ),
+                                )
+                                if (plan.waitDelayMs > 0L) {
+                                    delay(plan.waitDelayMs)
+                                }
+                                mediaPlayerHandler.loadMediaItem(
+                                    anyTrack = targetTrack,
+                                    type = Config.PLAYLIST_CLICK,
+                                    index = safeIdx,
+                                )
+                                if (plan.targetPositionMs > 500L) {
+                                    delay(350L)
+                                    withContext(Dispatchers.Main) {
+                                        mediaPlayerHandler.player.seekTo(plan.targetPositionMs)
+                                    }
+                                }
+                                Logger.i(TAG, "Whole-Home follower synced to ${command.leaderDeviceName}: ${targetTrack.title}")
+                            }
+
+                            WholeHomeCommandType.PAUSE -> {
+                                if (_state.value.groupId != command.groupId) return@withLock
+                                withContext(Dispatchers.Main) {
+                                    runCatching { mediaPlayerHandler.player.pause() }
+                                }
+                            }
+
+                            WholeHomeCommandType.SEEK -> {
+                                if (_state.value.groupId != command.groupId) return@withLock
+                                val plan =
+                                    WholeHomeSyncMath.computeStartPlan(
+                                        snapshotPositionMs = command.positionMs,
+                                        targetStartEpochMs = command.targetStartEpochMs,
+                                        nowEpochMs = clockNowMs(),
+                                        isPlaying = true,
+                                    )
+                                withContext(Dispatchers.Main) {
+                                    runCatching { mediaPlayerHandler.player.seekTo(plan.targetPositionMs) }
+                                }
+                            }
+
+                            WholeHomeCommandType.SET_VOLUME -> {
+                                if (_state.value.groupId != command.groupId) return@withLock
+                                val vol = command.volume?.coerceIn(0f, 1f) ?: return@withLock
+                                _state.update { it.copy(masterVolume = vol) }
+                                withContext(Dispatchers.Main) {
+                                    runCatching { mediaPlayerHandler.player.volume = vol }
+                                }
+                            }
+
+                            WholeHomeCommandType.LEAVE_GROUP -> {
+                                if (_state.value.groupId != command.groupId) return@withLock
+                                withContext(Dispatchers.Main) {
+                                    runCatching {
+                                        mediaPlayerHandler.player.crossfadeSuppressed = false
+                                        mediaPlayerHandler.player.pause()
+                                    }
+                                }
+                                _state.value = WholeHomeAudioState(statusMessage = "${command.leaderDeviceName} ended Whole-Home Audio")
                             }
                         }
-                        Logger.i(TAG, "Whole-Home follower synced to ${command.leaderDeviceName}: ${targetTrack.title}")
-                    }
-
-                    WholeHomeCommandType.PAUSE -> {
-                        if (_state.value.groupId != command.groupId) return@launch
-                        withContext(Dispatchers.Main) {
-                            runCatching { mediaPlayerHandler.player.pause() }
-                        }
-                    }
-
-                    WholeHomeCommandType.SEEK -> {
-                        if (_state.value.groupId != command.groupId) return@launch
-                        val plan =
-                            WholeHomeSyncMath.computeStartPlan(
-                                snapshotPositionMs = command.positionMs,
-                                targetStartEpochMs = command.targetStartEpochMs,
-                                nowEpochMs = clockNowMs(),
-                                isPlaying = true,
-                            )
-                        withContext(Dispatchers.Main) {
-                            runCatching { mediaPlayerHandler.player.seekTo(plan.targetPositionMs) }
-                        }
-                    }
-
-                    WholeHomeCommandType.SET_VOLUME -> {
-                        if (_state.value.groupId != command.groupId) return@launch
-                        val vol = command.volume?.coerceIn(0f, 1f) ?: return@launch
-                        _state.update { it.copy(masterVolume = vol) }
-                        withContext(Dispatchers.Main) {
-                            runCatching { mediaPlayerHandler.player.volume = vol }
-                        }
-                    }
-
-                    WholeHomeCommandType.LEAVE_GROUP -> {
-                        if (_state.value.groupId != command.groupId) return@launch
-                        withContext(Dispatchers.Main) {
-                            runCatching {
-                                mediaPlayerHandler.player.crossfadeSuppressed = false
-                                mediaPlayerHandler.player.pause()
-                            }
-                        }
-                        _state.value = WholeHomeAudioState(statusMessage = "${command.leaderDeviceName} ended Whole-Home Audio")
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Logger.w(TAG, "Whole-Home command error: ${e.message}")
                     }
                 }
-            } catch (e: Exception) {
-                Logger.w(TAG, "Whole-Home command error: ${e.message}")
             }
+        if (command.type == WholeHomeCommandType.SYNC_PLAY_AT) {
+            activeSyncJob = job
         }
     }
 
@@ -307,10 +328,16 @@ class WholeHomeAudioManager(
                     mediaPlayerHandler.controlState
                         .map { it.isPlaying }
                         .distinctUntilChanged()
+                        .drop(1)
                         .collect { playing ->
                             val st = _state.value
                             if (st.role != WholeHomeRole.LEADER || st.groupId == null) return@collect
                             if (!playing) {
+                                // Skip transient PREPARING dips during Next-track transitions so
+                                // followers aren't spammed with PAUSE right before track sync.
+                                if (runCatching { mediaPlayerHandler.player.playWhenReady }.getOrDefault(false)) {
+                                    return@collect
+                                }
                                 broadcastToGroupPeers(
                                     WholeHomeGroupCommand(
                                         type = WholeHomeCommandType.PAUSE,
@@ -339,6 +366,7 @@ class WholeHomeAudioManager(
                 launch {
                     mediaPlayerHandler.nowPlayingState
                         .distinctUntilChangedBy { it.songEntity?.videoId ?: it.track?.videoId }
+                        .drop(1)
                         .collect {
                             val st = _state.value
                             if (st.role != WholeHomeRole.LEADER || st.groupId == null) return@collect
@@ -366,15 +394,24 @@ class WholeHomeAudioManager(
         val targets = handoffManager.peers.value.filter { it.deviceId in ids }
         if (targets.isEmpty()) return
         val body = WholeHomeSyncMath.encodeCommand(command)
-        targets.forEach { peer ->
-            handoffManager.sendCustomPostToPeer(peer, WholeHomeSyncMath.HTTP_PATH, body)
+        coroutineScope {
+            targets.forEach { peer ->
+                launch {
+                    handoffManager.sendCustomPostToPeer(peer, WholeHomeSyncMath.HTTP_PATH, body)
+                }
+            }
         }
     }
 
     fun stop() {
         leaderMirrorJob?.cancel()
         leaderMirrorJob = null
+        activeSyncJob?.cancel()
+        activeSyncJob = null
         lifecycleJob?.cancel()
         lifecycleJob = null
+        if (_state.value.isActive) {
+            runCatching { mediaPlayerHandler.player.crossfadeSuppressed = false }
+        }
     }
 }

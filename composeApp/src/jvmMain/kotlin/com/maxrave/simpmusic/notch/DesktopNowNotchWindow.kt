@@ -5,6 +5,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -12,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -29,8 +31,11 @@ import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.WindowState
 import com.maxrave.domain.manager.DataStoreManager
+import com.maxrave.simpmusic.DesktopFrameGovernor
 import com.maxrave.simpmusic.expect.shareUrl
 import com.maxrave.simpmusic.ui.component.MacWindowDrag
+import com.maxrave.simpmusic.utils.LocalPerformanceSettings
+import com.maxrave.simpmusic.utils.PerformanceRuntime
 import com.maxrave.simpmusic.utils.isWindowsHost
 import com.maxrave.simpmusic.viewModel.SharedViewModel
 import com.maxrave.simpmusic.viewModel.UIEvent
@@ -49,7 +54,8 @@ import kotlin.math.roundToInt
 
 /**
  * Computes logical (DPI-independent) window bounds for the floating Notch,
- * keeping it horizontally centered around [customCenterXDp] (or primary screen center).
+ * keeping it horizontally centered around [customCenterXDp] (or primary screen center)
+ * and clamped inside [virtualBounds] when provided so unplugged monitors never strand it off-screen.
  */
 internal fun computeNotchWindowBounds(
     screenWidthDp: Float,
@@ -58,12 +64,33 @@ internal fun computeNotchWindowBounds(
     customCenterXDp: Float?,
     customYDp: Float?,
     topOffsetDp: Int,
+    virtualBounds: Rectangle? = null,
 ): Rectangle {
+    val width = windowWidthDp.roundToInt()
+    val height = windowHeightDp.roundToInt()
     val centerX = customCenterXDp ?: (screenWidthDp / 2f)
-    val left = (centerX - (windowWidthDp / 2f)).roundToInt()
-    val top = (customYDp ?: topOffsetDp.toFloat()).roundToInt()
-    return Rectangle(left, top, windowWidthDp.roundToInt(), windowHeightDp.roundToInt())
+    var left = (centerX - (windowWidthDp / 2f)).roundToInt()
+    var top = (customYDp ?: topOffsetDp.toFloat()).roundToInt()
+    if (virtualBounds != null && virtualBounds.width > 0 && virtualBounds.height > 0) {
+        val maxLeft = (virtualBounds.x + virtualBounds.width - width).coerceAtLeast(virtualBounds.x)
+        val maxTop = (virtualBounds.y + virtualBounds.height - height).coerceAtLeast(virtualBounds.y)
+        left = left.coerceIn(virtualBounds.x, maxLeft)
+        top = top.coerceIn(virtualBounds.y, maxTop)
+    }
+    return Rectangle(left, top, width, height)
 }
+
+private fun computeVirtualScreenBounds(): Rectangle? =
+    runCatching {
+        val devices = GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices
+        if (devices.isEmpty()) return@runCatching null
+        var union: Rectangle? = null
+        for (device in devices) {
+            val b = device.defaultConfiguration.bounds
+            union = if (union == null) Rectangle(b) else union.union(b)
+        }
+        union
+    }.getOrNull()
 
 /**
  * Draggable floating Nooki Now Notch window for Windows / macOS / Linux desktop,
@@ -143,7 +170,8 @@ fun DesktopNowNotchWindow(
         leftDp: Float,
         topDp: Float,
     ) {
-        val centerDp = leftDp + (windowWidthDp / 2f)
+        val liveWidthDp = if (expanded && NowNotchStateHolder.state.value.hasTrack) 372f else 330f
+        val centerDp = leftDp + (liveWidthDp / 2f)
         customCenterXDp = centerDp
         customYDp = topDp
         prefs.putFloat("centerX", centerDp)
@@ -220,6 +248,7 @@ fun DesktopNowNotchWindow(
         }
     }
 
+    val virtualBounds = computeVirtualScreenBounds()
     val targetBounds =
         computeNotchWindowBounds(
             screenWidthDp = screenWidthDp,
@@ -228,6 +257,7 @@ fun DesktopNowNotchWindow(
             customCenterXDp = customCenterXDp,
             customYDp = customYDp,
             topOffsetDp = state.settings.topOffsetDp,
+            virtualBounds = virtualBounds,
         )
 
     if (isWindows) {
@@ -269,7 +299,13 @@ fun DesktopNowNotchWindow(
         focusable = false,
         state = windowState,
     ) {
-        NotchContent(window)
+        DisposableEffect(window) {
+            window.name = DesktopFrameGovernor.NOW_NOTCH_WINDOW_NAME
+            onDispose {}
+        }
+        CompositionLocalProvider(LocalPerformanceSettings provides PerformanceRuntime.current) {
+            NotchContent(window)
+        }
     }
 }
 
@@ -280,11 +316,13 @@ private fun WindowsTranslucentNotchHost(
     isDragging: Boolean,
     content: @Composable (java.awt.Window) -> Unit,
 ) {
+    val latestContent by rememberUpdatedState(content)
     val host =
         remember {
             val transparent = java.awt.Color(0, 0, 0, 0)
             val jWindow =
                 JWindow().apply {
+                    name = DesktopFrameGovernor.NOW_NOTCH_WINDOW_NAME
                     type = java.awt.Window.Type.UTILITY
                     isAlwaysOnTop = true
                     focusableWindowState = false
@@ -299,7 +337,11 @@ private fun WindowsTranslucentNotchHost(
                     background = transparent
                 }
             jWindow.contentPane.add(panel, BorderLayout.CENTER)
-            panel.setContent { content(jWindow) }
+            panel.setContent {
+                CompositionLocalProvider(LocalPerformanceSettings provides PerformanceRuntime.current) {
+                    latestContent(jWindow)
+                }
+            }
             jWindow to panel
         }
 

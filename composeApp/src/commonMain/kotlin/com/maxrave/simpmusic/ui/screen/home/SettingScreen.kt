@@ -1522,7 +1522,7 @@ fun SettingScreen(
                     subtitle = "Boosts sub-bass & treble gently at low listening volumes, flattens at high volume",
                     switch = (dynamicLoudnessEnabled to { viewModel.setDynamicLoudnessEnabled(it) }),
                 )
-                val buds3Active = activeAutoEqLabel == "Samsung Galaxy Buds3 Pro (Harman)"
+                val buds3Active = equalizerEnabled && activeAutoEqLabel == "Samsung Galaxy Buds3 Pro (Harman)"
                 SettingItem(
                     title = "Galaxy Buds3 Pro AutoEQ",
                     subtitle = if (buds3Active) "Active — Harman 10-band calibration (tap to turn off)" else "Tap to apply calibrated 10-band Harman EQ for Galaxy Buds3 Pro",
@@ -2305,11 +2305,11 @@ fun SettingScreen(
                                     SettingAlertState.SelectData(
                                         listSelect =
                                             listOf(
-                                                (mainLyricsProvider == DataStoreManager.AI_PROVIDER_OPENAI) to
+                                                (aiProvider == DataStoreManager.AI_PROVIDER_OPENAI) to
                                                     runBlocking { getString(Res.string.openai) },
-                                                (mainLyricsProvider == DataStoreManager.AI_PROVIDER_GEMINI) to
+                                                (aiProvider == DataStoreManager.AI_PROVIDER_GEMINI) to
                                                     runBlocking { getString(Res.string.gemini) },
-                                                (mainLyricsProvider == DataStoreManager.AI_PROVIDER_CUSTOM_OPENAI) to
+                                                (aiProvider == DataStoreManager.AI_PROVIDER_CUSTOM_OPENAI) to
                                                     runBlocking { getString(Res.string.openai_api_compatible) },
                                             ),
                                     ),

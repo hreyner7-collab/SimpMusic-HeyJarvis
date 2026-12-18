@@ -2,6 +2,9 @@ package com.maxrave.simpmusic.utils
 
 import com.maxrave.domain.data.entities.DownloadState
 import com.maxrave.domain.data.model.browse.album.Track
+import com.maxrave.domain.extension.isBefore
+import com.maxrave.domain.extension.now
+import com.maxrave.domain.extension.plusSeconds
 import com.maxrave.domain.manager.DataStoreManager
 import com.maxrave.domain.repository.SongRepository
 import com.maxrave.domain.repository.StreamRepository
@@ -53,12 +56,16 @@ class StreamPrewarmer(
     private val semaphore = Semaphore(maxConcurrent.coerceAtLeast(1))
     private val lock = Any()
     private val recentMarks = LinkedHashMap<String, TimeMark>(64)
+    private var consecutiveFailures: Int = 0
+    private var backoffStartMark: TimeMark? = null
+    private var backoffDuration: Duration = Duration.ZERO
 
     fun prewarmTracks(
         tracks: List<Track>,
         maxTracks: Int = 2,
     ): List<Job> {
         if (tracks.isEmpty() || maxTracks <= 0) return emptyList()
+        if (isInFailureBackoff()) return emptyList()
         val candidates =
             tracks
                 .asSequence()
@@ -75,6 +82,7 @@ class StreamPrewarmer(
         maxTracks: Int = 2,
     ): List<Job> {
         if (videoIds.isEmpty() || maxTracks <= 0) return emptyList()
+        if (isInFailureBackoff()) return emptyList()
         val byId = tracksForBlocklist.associateBy { it.videoId }
         val selected =
             videoIds
@@ -89,6 +97,7 @@ class StreamPrewarmer(
         return selected.map { videoId ->
             scope.launch {
                 semaphore.withPermit {
+                    if (isInFailureBackoff()) return@withPermit
                     try {
                         val blocklist = runCatching { dataStoreManager.getPlaybackBlocklist() }.getOrNull()
                         val track = byId[videoId]
@@ -105,18 +114,33 @@ class StreamPrewarmer(
                         if (localSong?.isLive == true) {
                             return@withPermit
                         }
-                        withTimeoutOrNull(resolveTimeoutMs) {
-                            streamRepository
-                                .getStream(
-                                    dataStoreManager = dataStoreManager,
-                                    videoId = videoId,
-                                    isDownloading = false,
-                                    isVideo = false,
-                                ).lastOrNull()
+                        val cachedFormat =
+                            runCatching { streamRepository.getNewFormat(videoId).firstOrNull() }.getOrNull()
+                        if (cachedFormat != null &&
+                            !cachedFormat.audioUrl.isNullOrBlank() &&
+                            !cachedFormat.expiredTime.isBefore(now().plusSeconds(120))
+                        ) {
+                            return@withPermit
+                        }
+                        val resolvedUrl =
+                            withTimeoutOrNull(resolveTimeoutMs) {
+                                streamRepository
+                                    .getStream(
+                                        dataStoreManager = dataStoreManager,
+                                        videoId = videoId,
+                                        isDownloading = false,
+                                        isVideo = false,
+                                    ).lastOrNull()
+                            }
+                        if (!resolvedUrl.isNullOrBlank()) {
+                            recordSuccess()
+                        } else {
+                            recordFailure(videoId)
                         }
                     } catch (c: CancellationException) {
                         throw c
                     } catch (e: Exception) {
+                        recordFailure(videoId)
                         Logger.d(TAG, "Prewarm skipped for $videoId: ${e.message}")
                     }
                 }
@@ -127,7 +151,53 @@ class StreamPrewarmer(
     internal fun clearCooldowns() {
         platformSynchronized(lock) {
             recentMarks.clear()
+            consecutiveFailures = 0
+            backoffStartMark = null
+            backoffDuration = Duration.ZERO
         }
+    }
+
+    private fun isInFailureBackoff(): Boolean =
+        platformSynchronized(lock) {
+            val start = backoffStartMark ?: return@platformSynchronized false
+            if (start.elapsedNow() < backoffDuration) {
+                true
+            } else {
+                backoffStartMark = null
+                backoffDuration = Duration.ZERO
+                false
+            }
+        }
+
+    private fun recordSuccess() {
+        platformSynchronized(lock) {
+            consecutiveFailures = 0
+            backoffStartMark = null
+            backoffDuration = Duration.ZERO
+        }
+    }
+
+    private fun recordFailure(videoId: String) {
+        val pausedSec =
+            platformSynchronized(lock) {
+                consecutiveFailures++
+                if (consecutiveFailures >= FAILURE_BACKOFF_THRESHOLD) {
+                    val shift = (consecutiveFailures - FAILURE_BACKOFF_THRESHOLD).coerceAtMost(3)
+                    val seconds = 30L shl shift
+                    backoffStartMark = timeSource.markNow()
+                    backoffDuration = seconds.seconds
+                    seconds
+                } else {
+                    0L
+                }
+            }
+        if (pausedSec > 0L) {
+            Logger.w(TAG, "Prewarm failed for $videoId ($consecutiveFailures consecutive); pausing prewarm for ${pausedSec}s")
+        }
+    }
+
+    private companion object {
+        const val FAILURE_BACKOFF_THRESHOLD = 2
     }
 
     private fun claimSlot(videoId: String): Boolean =

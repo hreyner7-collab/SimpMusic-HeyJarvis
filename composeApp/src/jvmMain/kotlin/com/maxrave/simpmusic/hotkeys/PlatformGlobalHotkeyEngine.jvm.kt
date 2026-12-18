@@ -9,6 +9,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 private const val TAG = "PlatformGlobalHotkeyJvm"
 private const val WM_QUIT = 0x0012
@@ -119,7 +120,7 @@ actual class PlatformGlobalHotkeyEngine actual constructor() {
             if (activeBindings.isEmpty()) return emptySet()
 
             val readyLatch = CountDownLatch(1)
-            val registeredActions = LinkedHashSet<HotkeyAction>()
+            val registeredActionsRef = AtomicReference<Set<HotkeyAction>>(emptySet())
             running.set(true)
 
             val worker =
@@ -132,6 +133,7 @@ actual class PlatformGlobalHotkeyEngine actual constructor() {
                         runCatching { u32.PeekMessageW(msg, null, 0, 0, PM_NOREMOVE) }
 
                         val idToAction = HashMap<Int, HotkeyAction>()
+                        val localRegistered = LinkedHashSet<HotkeyAction>()
                         var nextId = 1
                         for (binding in activeBindings) {
                             val id = nextId++
@@ -151,7 +153,7 @@ actual class PlatformGlobalHotkeyEngine actual constructor() {
                                 }.getOrDefault(false)
                             if (ok) {
                                 idToAction[id] = binding.action
-                                registeredActions.add(binding.action)
+                                localRegistered.add(binding.action)
                             } else {
                                 Logger.w(
                                     TAG,
@@ -160,6 +162,7 @@ actual class PlatformGlobalHotkeyEngine actual constructor() {
                             }
                         }
 
+                        registeredActionsRef.set(localRegistered.toSet())
                         readyLatch.countDown()
 
                         try {
@@ -195,7 +198,7 @@ actual class PlatformGlobalHotkeyEngine actual constructor() {
             messageThread = worker
             worker.start()
             runCatching { readyLatch.await(1_500L, TimeUnit.MILLISECONDS) }
-            return registeredActions.toSet()
+            return registeredActionsRef.get()
         }
     }
 

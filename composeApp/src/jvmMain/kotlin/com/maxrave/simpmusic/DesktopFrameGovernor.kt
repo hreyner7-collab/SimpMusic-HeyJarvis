@@ -47,9 +47,19 @@ import kotlin.time.Duration.Companion.nanoseconds
  */
 object DesktopFrameGovernor : InfiniteAnimationPolicy {
     private const val TAG = "FrameGovernor"
+    internal const val NOW_NOTCH_WINDOW_NAME = "SimpMusicNowNotch"
+    private val isWindowsHost: Boolean =
+        System.getProperty("os.name", "").contains("win", ignoreCase = true)
+
     @Volatile
-    var unfocusedFps: Int = 30
+    var unfocusedFps: Int = if (isWindowsHost) 10 else 30
     private const val NANOS_PER_SECOND = 1_000_000_000L
+
+    private fun effectiveUnfocusedFps(): Int =
+        if (isWindowsHost) unfocusedFps.coerceIn(5, 20) else unfocusedFps.coerceIn(5, 60)
+
+    internal fun isGovernedAppWindow(window: Window): Boolean =
+        window.type != Window.Type.UTILITY && window.name != NOW_NOTCH_WINDOW_NAME
 
     private sealed interface Mode {
         /** [frameIntervalNanos] 0 means no pacing of our own: vsync caps it. */
@@ -61,8 +71,8 @@ object DesktopFrameGovernor : InfiniteAnimationPolicy {
     }
 
     // Starts on screen and unfocused until the first window event says otherwise: a missed event then
-    // costs 30 fps, where starting off screen would freeze every animation in the app.
-    private val mode = MutableStateFlow<Mode>(Mode.OnScreen(NANOS_PER_SECOND / unfocusedFps.coerceIn(5, 60)))
+    // costs unfocusedFps, where starting off screen would freeze every animation in the app.
+    private val mode = MutableStateFlow<Mode>(Mode.OnScreen(NANOS_PER_SECOND / effectiveUnfocusedFps()))
 
     @Volatile
     private var appHidden = false
@@ -112,16 +122,17 @@ object DesktopFrameGovernor : InfiniteAnimationPolicy {
     internal fun update() {
         val anyOnScreen =
             Window.getWindows().any { window ->
-                window.isShowing && !(window is Frame && (window.extendedState and Frame.ICONIFIED) != 0)
+                isGovernedAppWindow(window) &&
+                    window.isShowing &&
+                    !(window is Frame && (window.extendedState and Frame.ICONIFIED) != 0)
             }
         val active = KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow
-        val isWindows = System.getProperty("os.name", "").contains("win", ignoreCase = true)
-        val focusedInfiniteInterval = if (isWindows) NANOS_PER_SECOND / 20L else 0L
+        val focusedInfiniteInterval = if (isWindowsHost) NANOS_PER_SECOND / 20L else 0L
         val next =
             when {
                 appHidden || !anyOnScreen -> Mode.OffScreen
                 active != null -> Mode.OnScreen(focusedInfiniteInterval)
-                else -> Mode.OnScreen(NANOS_PER_SECOND / unfocusedFps.coerceIn(5, 60))
+                else -> Mode.OnScreen(NANOS_PER_SECOND / effectiveUnfocusedFps())
             }
         if (next != mode.value) Logger.d(TAG, "Frames: $next")
         mode.value = next

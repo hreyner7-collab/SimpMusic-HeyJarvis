@@ -59,7 +59,10 @@ actual suspend fun restoreNative(
                         commonRepository.databaseDaoCheckpoint()
                         commonRepository.closeDatabase()
                     }
-                    FileOutputStream(commonRepository.getDatabasePath()).use { outputStream ->
+                    val dbPath = commonRepository.getDatabasePath()
+                    runCatching { File("$dbPath-wal").delete() }
+                    runCatching { File("$dbPath-shm").delete() }
+                    FileOutputStream(dbPath).use { outputStream ->
                         inputStream.copyTo(outputStream)
                     }
                 }
@@ -68,7 +71,7 @@ actual suspend fun restoreNative(
         }
         withContext(Dispatchers.Main) {
             showToast(getString(Res.string.restore_success), ToastGravity.Bottom)
-            showToast("App will restart to apply changes", ToastGravity.Bottom)
+            showToast("Please reopen SimpMusic to apply changes", ToastGravity.Bottom)
             delay(2000)
             exitProcess(0)
         }

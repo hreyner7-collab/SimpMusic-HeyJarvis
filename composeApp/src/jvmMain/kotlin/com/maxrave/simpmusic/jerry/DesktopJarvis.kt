@@ -39,6 +39,7 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.ZipInputStream
 import javax.sound.sampled.AudioSystem
 import javax.sound.sampled.DataLine
@@ -77,6 +78,10 @@ object DesktopJarvis {
     val running = MutableStateFlow(false)
     @Volatile private var stopFlag = false
     @Volatile var onMemoryTrimRequested: ((String) -> Unit)? = null
+    private val lifecycleLock = Any()
+    private val logLock = Any()
+    private val runGeneration = AtomicLong(0L)
+    @Volatile private var activeLineRef: TargetDataLine? = null
     private var thread: Thread? = null
 
     private val initialConfig = JarvisConfigStore.load()
@@ -138,27 +143,40 @@ object DesktopJarvis {
         )
 
     fun start() {
-        if (running.value) return
-        stopFlag = false
-        remember(true)
-        running.value = true
-        refreshDevices()
-        thread =
-            Thread({ supervise() }, "hey-jarvis").apply {
-                isDaemon = true
-                // Below normal: Vosk decoding shares the 2-core budget with mpv's audio and the UI, and
-                // must yield to them instead of causing underruns or dropped frames.
-                priority = Thread.NORM_PRIORITY - 1
-                start()
-            }
+        synchronized(lifecycleLock) {
+            if (running.value) return
+            stopFlag = false
+            val gen = runGeneration.incrementAndGet()
+            remember(true)
+            running.value = true
+            refreshDevices()
+            thread =
+                Thread({ supervise(gen) }, "hey-jarvis").apply {
+                    isDaemon = true
+                    // Below normal: Vosk decoding shares the 2-core budget with mpv's audio and the UI, and
+                    // must yield to them instead of causing underruns or dropped frames.
+                    priority = Thread.NORM_PRIORITY - 1
+                    start()
+                }
+        }
     }
 
     fun stop() {
-        stopFlag = true
-        remember(false)
-        thread?.interrupt()
-        thread = null
-        running.value = false
+        val lineToClose: TargetDataLine?
+        val threadToStop: Thread?
+        synchronized(lifecycleLock) {
+            stopFlag = true
+            runGeneration.incrementAndGet()
+            remember(false)
+            threadToStop = thread
+            thread = null
+            lineToClose = activeLineRef
+            activeLineRef = null
+            running.value = false
+        }
+        runCatching { lineToClose?.stop() }
+        runCatching { lineToClose?.close() }
+        threadToStop?.interrupt()
         _diagnostics.update {
             it.copy(
                 activeMicName = "Stopped",
@@ -247,19 +265,23 @@ object DesktopJarvis {
     }
 
     /** Keeps the wake-word loop alive: retries after mic/model errors (device unplugged, driver reset, ...). */
-    private fun supervise() {
+    private fun supervise(gen: Long) {
         var failures = 0
-        while (!stopFlag) {
+        while (!stopFlag && runGeneration.get() == gen) {
             val startedAt = System.currentTimeMillis()
             running.value = true
-            loop()
-            if (stopFlag) break
+            loop(gen)
+            if (stopFlag || runGeneration.get() != gen) break
             failures = if (System.currentTimeMillis() - startedAt > 60_000) 1 else failures + 1
             val waitMs = minOf(30_000L, 2_000L * failures)
             logLine("loop ended unexpectedly, restarting in ${waitMs}ms")
             try { Thread.sleep(waitMs) } catch (_: InterruptedException) { break }
         }
-        running.value = false
+        synchronized(lifecycleLock) {
+            if (runGeneration.get() == gen) {
+                running.value = false
+            }
+        }
     }
 
     private fun flagFile() = File(File(System.getProperty("user.home"), ".simpmusic"), "jarvis.enabled")
@@ -279,34 +301,74 @@ object DesktopJarvis {
         }
     }
 
-    private fun loop() {
+    internal class DuckStateController(
+        private val getVolume: () -> Float,
+        private val setVolume: (Float) -> Unit,
+        private val duckVolume: Float = DUCK_VOLUME,
+        private val onLog: (String) -> Unit = {},
+    ) {
+        var isDucked: Boolean = false
+            private set
+        var savedVolume: Float = 1f
+            private set
+
+        fun duck() {
+            if (isDucked) return
+            val current = getVolume()
+            if (current > duckVolume) {
+                savedVolume = current
+                isDucked = true
+                setVolume(duckVolume)
+                onLog("ducked volume ${"%.2f".format(Locale.ROOT, current)} -> $duckVolume")
+            }
+        }
+
+        fun restore() {
+            if (!isDucked) return
+            isDucked = false
+            val current = getVolume()
+            // Do not clobber manual user volume edits made while Jarvis was ducked.
+            if (abs(current - duckVolume) <= 0.03f) {
+                setVolume(savedVolume)
+                onLog("restored volume -> ${"%.2f".format(Locale.ROOT, savedVolume)}")
+            } else {
+                onLog("skipped volume restore (user adjusted volume to ${"%.2f".format(Locale.ROOT, current)})")
+            }
+        }
+
+        fun reconcile(awaitingCommand: Boolean, stage2Armed: Boolean): Boolean {
+            if (isDucked && !awaitingCommand && !stage2Armed) {
+                restore()
+                return true
+            }
+            return false
+        }
+    }
+
+    private fun loop(gen: Long) {
         var line: TargetDataLine? = null
         var stage1Recognizer: Recognizer? = null
         var fallbackRecognizer: Recognizer? = null
         var voskModel: Model? = null
         var parakeet: OfflineRecognizer? = null
         var handler: MediaPlayerHandler? = null
-        var ducked = false
-        var savedVolume = 1f
+
+        val duckController =
+            DuckStateController(
+                getVolume = { handler?.player?.volume ?: 0f },
+                setVolume = { v -> handler?.player?.let { it.volume = v } },
+                duckVolume = DUCK_VOLUME,
+                onLog = ::logLine,
+            )
 
         fun duckMusic() {
-            val player = handler?.player ?: return
-            if (ducked) return
-            val current = player.volume
-            if (current > DUCK_VOLUME) {
-                savedVolume = current
-                ducked = true
-                player.volume = DUCK_VOLUME
-                logLine("ducked volume ${"%.2f".format(Locale.ROOT, current)} -> $DUCK_VOLUME")
-            }
+            if (handler?.player == null) return
+            duckController.duck()
         }
 
         fun restoreDuck() {
-            val player = handler?.player ?: return
-            if (!ducked) return
-            ducked = false
-            player.volume = savedVolume
-            logLine("restored volume -> ${"%.2f".format(Locale.ROOT, savedVolume)}")
+            if (handler?.player == null) return
+            duckController.restore()
         }
 
         val playbackScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -395,6 +457,7 @@ object DesktopJarvis {
 
             var openedMic = openBestMic(preferredMicName)
             line = openedMic.line
+            activeLineRef = line
             var captureFormat = openedMic.format
             var resampler = PcmResampler(captureFormat.sampleRate, captureFormat.channels, SAMPLE_RATE)
 
@@ -428,6 +491,7 @@ object DesktopJarvis {
             var stage2ArmedAtMs = 0L
             var stage2SilentChunks = 0
             var stage2UtterancePeak = 0
+            var wokeByPartialOnly = false
             var lastSpeechAtMs = 0L
             var lastPartialChangedAtMs = 0L
             var resultUntil = 0L
@@ -473,6 +537,7 @@ object DesktopJarvis {
                 stage2Armed = false
                 stage2SilentChunks = 0
                 stage2UtterancePeak = 0
+                wokeByPartialOnly = false
                 idleSilentChunks = 0
                 preRollFilled = 0
                 preRollWriteIdx = 0
@@ -480,6 +545,24 @@ object DesktopJarvis {
                 idleSafeStartSample = ringBuffer.totalWritten
                 utteranceStartSample = ringBuffer.totalWritten
                 resultUntil = nowMs
+            }
+
+            fun reconcileSessionAndDuck(now: Long) {
+                val expired = session.expire(now)
+                val restoredOrphan = duckController.reconcile(session.awaitingCommand, stage2Armed)
+                if (expired || restoredOrphan) {
+                    wokeByPartialOnly = false
+                    restoreDuck()
+                    ringConsumedSample = ringBuffer.totalWritten
+                    idleSafeStartSample = ringBuffer.totalWritten
+                    utteranceStartSample = ringBuffer.totalWritten
+                    if (JarvisStatus.state.value.phase == JarvisPhase.Awake) {
+                        JarvisStatus.set(JarvisPhase.Listening)
+                    }
+                } else if (!session.awaitingCommand && !stage2Armed && JarvisStatus.state.value.phase == JarvisPhase.Awake) {
+                    wokeByPartialOnly = false
+                    JarvisStatus.set(JarvisPhase.Listening)
+                }
             }
 
             fun runStage2Decode(now: Long) {
@@ -492,12 +575,17 @@ object DesktopJarvis {
                 idleSafeStartSample = ringBuffer.totalWritten
 
                 if (audio.isEmpty()) {
+                    if (wokeByPartialOnly) {
+                        session.reset()
+                        wokeByPartialOnly = false
+                    }
                     if (!session.awaitingCommand) {
                         restoreDuck()
                         if (JarvisStatus.state.value.phase == JarvisPhase.Awake) {
                             JarvisStatus.set(JarvisPhase.Listening)
                         }
                     }
+                    reconcileSessionAndDuck(now)
                     return
                 }
 
@@ -538,6 +626,12 @@ object DesktopJarvis {
                 }
                 if (normalized.isBlank()) {
                     if (activeParakeet != null) onMemoryTrimRequested?.invoke("stage2-empty")
+                    // If wake was only an unconfirmed Stage-1 partial and Stage 2 heard nothing,
+                    // drop the wake session immediately instead of holding music ducked for 8s.
+                    if (wokeByPartialOnly) {
+                        session.reset()
+                        wokeByPartialOnly = false
+                    }
                     if (!session.awaitingCommand) {
                         restoreDuck()
                         if (JarvisStatus.state.value.phase == JarvisPhase.Awake) {
@@ -546,10 +640,12 @@ object DesktopJarvis {
                         stage1Recognizer.reset()
                         lastPartial = ""
                     }
+                    reconcileSessionAndDuck(now)
                     return
                 }
                 val command = session.acceptFinal(normalized, now)
                 if (command != null) {
+                    wokeByPartialOnly = false
                     val until = executeCommand(command)
                     resetAfterCommand(until)
                     line?.let { activeLine ->
@@ -558,6 +654,7 @@ object DesktopJarvis {
                 } else {
                     if (activeParakeet != null) onMemoryTrimRequested?.invoke("stage2-nocmd")
                     if (!session.awaitingCommand) {
+                        wokeByPartialOnly = false
                         restoreDuck()
                         if (JarvisStatus.state.value.phase == JarvisPhase.Awake) {
                             JarvisStatus.set(JarvisPhase.Listening)
@@ -565,12 +662,16 @@ object DesktopJarvis {
                         stage1Recognizer.reset()
                         lastPartial = ""
                     }
+                    reconcileSessionAndDuck(now)
                 }
             }
 
             /** Single shared PCM processing pipeline for both live mic (resampled to 16 kHz mono) and deterministic injection. */
             fun processPcmChunk(pcmBytes: ByteArray, byteCount: Int, now: Long) {
                 if (byteCount < 2) return
+                // Expire any stale wake session BEFORE session.observePartial / acceptInstantPartial
+                // can silently clear deadline without triggering restoreDuck().
+                reconcileSessionAndDuck(now)
                 val sens = currentSensitivity
                 if (vad.sensitivity != sens) {
                     vad.sensitivity = sens
@@ -696,6 +797,7 @@ object DesktopJarvis {
                             }
                         }
                         candidate.isEmpty() -> {
+                            wokeByPartialOnly = false
                             val newlyWoke = session.observePartial(cleanStage1, now)
                             if (newlyWoke) {
                                 utteranceStartSample =
@@ -717,6 +819,9 @@ object DesktopJarvis {
                             }
                         }
                         !hasUnk -> {
+                            if (wakePeekRegex.containsMatchIn(cleanStage1)) {
+                                wokeByPartialOnly = false
+                            }
                             val parsed = JerryCommandParser.parse(candidate)
                             val speechFinished = now - lastSpeechAtMs >= 180L
                             if (
@@ -751,10 +856,13 @@ object DesktopJarvis {
                         }
                         else -> {
                             if (strictPartialWakeRegex.containsMatchIn(cleanStage1) && session.observePartial(cleanStage1, now)) {
+                                wokeByPartialOnly = false
                                 utteranceStartSample = maxOf(ringConsumedSample, idleSafeStartSample)
                                 enterAwakeState(candidate)
                             } else if (!session.awaitingCommand) {
                                 utteranceStartSample = maxOf(ringConsumedSample, idleSafeStartSample)
+                            } else if (wakePeekRegex.containsMatchIn(cleanStage1)) {
+                                wokeByPartialOnly = false
                             }
                             stage2Armed = true
                             stage2ArmedAtMs = now
@@ -781,6 +889,7 @@ object DesktopJarvis {
                         strictPartialWakeRegex.containsMatchIn(cleanPartial) &&
                         session.observePartial(cleanPartial, now)
                     ) {
+                        wokeByPartialOnly = true
                         utteranceStartSample = maxOf(ringConsumedSample, idleSafeStartSample)
                         enterAwakeState()
                     }
@@ -808,15 +917,7 @@ object DesktopJarvis {
                     }
                 }
 
-                if (session.expire(now)) {
-                    restoreDuck()
-                    ringConsumedSample = ringBuffer.totalWritten
-                    idleSafeStartSample = ringBuffer.totalWritten
-                    utteranceStartSample = ringBuffer.totalWritten
-                    if (JarvisStatus.state.value.phase == JarvisPhase.Awake) {
-                        JarvisStatus.set(JarvisPhase.Listening)
-                    }
-                }
+                reconcileSessionAndDuck(now)
                 if (resultUntil != 0L && now > resultUntil && JarvisStatus.state.value.phase == JarvisPhase.Result) {
                     JarvisStatus.set(JarvisPhase.Listening)
                     resultUntil = 0L
@@ -862,15 +963,20 @@ object DesktopJarvis {
             var rawBuf = ByteArray(captureFormat.chunkBytesFor40Ms())
             val resampledBuf = ByteArray(CHUNK_BYTES * 2)
             var injectCheckCounter = 0
-            while (!stopFlag) {
+            var consecutiveZeroReads = 0
+            while (!stopFlag && runGeneration.get() == gen) {
                 val loopNow = System.currentTimeMillis()
                 if (pendingMicReload) {
                     pendingMicReload = false
+                    val oldLine = line
+                    line = null
+                    activeLineRef = null
+                    runCatching { oldLine?.stop() }
+                    runCatching { oldLine?.close() }
                     runCatching {
-                        line?.stop()
-                        line?.close()
                         openedMic = openBestMic(preferredMicName)
                         line = openedMic.line
+                        activeLineRef = openedMic.line
                         captureFormat = openedMic.format
                         resampler = PcmResampler(captureFormat.sampleRate, captureFormat.channels, SAMPLE_RATE)
                         rawBuf = ByteArray(captureFormat.chunkBytesFor40Ms())
@@ -878,6 +984,7 @@ object DesktopJarvis {
                         vad.reset()
                         stage1Recognizer.reset()
                         lastPartial = ""
+                        consecutiveZeroReads = 0
                         lastNonZeroPcmAtMs = System.currentTimeMillis()
                         _diagnostics.update {
                             it.copy(
@@ -888,6 +995,7 @@ object DesktopJarvis {
                     }.onFailure { err ->
                         logLine("mic switch failed: ${err.message}")
                     }
+                    if (line == null) break
                 }
 
                 if (pendingParakeetReload) {
@@ -914,6 +1022,7 @@ object DesktopJarvis {
                 if (pendingManualWake) {
                     pendingManualWake = false
                     session.reset()
+                    wokeByPartialOnly = false
                     if (session.observePartial("hey jarvis", loopNow)) {
                         stage1Recognizer.reset()
                         lastPartial = ""
@@ -926,8 +1035,21 @@ object DesktopJarvis {
                     feedInjectedAudioIfPresent()
                 }
                 val activeLine = line ?: break
+                if (!activeLine.isOpen) {
+                    logLine("mic \"${openedMic.name}\" closed unexpectedly; restarting capture loop")
+                    break
+                }
                 val n = activeLine.read(rawBuf, 0, rawBuf.size)
-                if (n <= 0) continue
+                if (n <= 0) {
+                    consecutiveZeroReads++
+                    if (consecutiveZeroReads >= 5 || !activeLine.isOpen) {
+                        logLine("mic \"${openedMic.name}\" returned $n ($consecutiveZeroReads times); restarting capture loop")
+                        break
+                    }
+                    try { Thread.sleep(20L) } catch (_: InterruptedException) { break }
+                    continue
+                }
+                consecutiveZeroReads = 0
 
                 val readNow = System.currentTimeMillis()
                 val resampledBytes = resampler.resample(rawBuf, n, resampledBuf)
@@ -952,10 +1074,12 @@ object DesktopJarvis {
                     pendingMicReload = true
                 }
             }
-            val finalText = stripUnkAndCollapse(text(stage1Recognizer.finalResult))
-            if (finalText.isNotBlank()) {
-                session.acceptFinal(finalText, System.currentTimeMillis())?.let { cmd ->
-                    executeCommand(cmd)
+            if (!stopFlag && runGeneration.get() == gen) {
+                val finalText = stripUnkAndCollapse(text(stage1Recognizer.finalResult))
+                if (finalText.isNotBlank()) {
+                    session.acceptFinal(finalText, System.currentTimeMillis())?.let { cmd ->
+                        executeCommand(cmd)
+                    }
                 }
             }
         } catch (e: Exception) {
@@ -964,8 +1088,11 @@ object DesktopJarvis {
         } finally {
             playbackScope.cancel()
             restoreDuck()
-            line?.stop()
-            line?.close()
+            if (activeLineRef === line) {
+                activeLineRef = null
+            }
+            runCatching { line?.stop() }
+            runCatching { line?.close() }
             stage1Recognizer?.close()
             fallbackRecognizer?.close()
             voskModel?.close()
@@ -1213,17 +1340,25 @@ object DesktopJarvis {
         fun probeCandidates(candidates: List<Mixer.Info?>, minActivePeak: Int): OpenedMic? {
             for (candidate in candidates) {
                 val (l, name, fmt) = tryOpenAnyFormat(candidate) ?: continue
-                val buf = ByteArray(fmt.chunkBytesFor40Ms())
                 var peak = 0
-                val end = System.currentTimeMillis() + 450
-                while (System.currentTimeMillis() < end) {
-                    val n = l.read(buf, 0, buf.size)
-                    if (n > 0) peak = maxOf(peak, peakOf(buf, n))
-                    if (peak >= minActivePeak) break
+                try {
+                    val buf = ByteArray(fmt.chunkBytesFor40Ms())
+                    val end = System.currentTimeMillis() + 450
+                    while (System.currentTimeMillis() < end) {
+                        val n = l.read(buf, 0, buf.size)
+                        if (n > 0) peak = maxOf(peak, peakOf(buf, n))
+                        if (peak >= minActivePeak) break
+                    }
+                } catch (t: Throwable) {
+                    runCatching { l.stop() }
+                    runCatching { l.close() }
+                    continue
                 }
                 logLine("mic \"$name\" (${fmt.displayLabel()}) peak=$peak")
                 if (peak >= minActivePeak) {
-                    firstOpened?.line?.close()
+                    runCatching { firstOpened?.line?.stop() }
+                    runCatching { firstOpened?.line?.close() }
+                    firstOpened = null
                     logLine("selected mic: \"$name\" (${fmt.displayLabel()}, peak=$peak)")
                     return OpenedMic(l, name, fmt)
                 }
@@ -1231,7 +1366,8 @@ object DesktopJarvis {
                     firstOpened = OpenedMic(l, name, fmt)
                     firstOpenedPeak = peak
                 } else {
-                    l.close()
+                    runCatching { l.stop() }
+                    runCatching { l.close() }
                 }
             }
             return null
@@ -1245,33 +1381,46 @@ object DesktopJarvis {
             logLine("WARNING: preferred mic \"$preferredName\" could not be opened; falling back to auto")
         }
 
-        probeCandidates(autoCandidates, minActivePeak = 3)?.let { return it }
-        firstOpened?.let { opened ->
-            logLine("WARNING: primary capture devices are quiet; using \"${opened.name}\" (${opened.format.displayLabel()}, peak=$firstOpenedPeak)")
-            logLine("selected mic: \"${opened.name}\" (${opened.format.displayLabel()}, peak=$firstOpenedPeak)")
-            return opened
+        try {
+            probeCandidates(autoCandidates, minActivePeak = 3)?.let { return it }
+            firstOpened?.let { opened ->
+                firstOpened = null
+                runCatching { opened.line.flush() }
+                logLine("WARNING: primary capture devices are quiet; using \"${opened.name}\" (${opened.format.displayLabel()}, peak=$firstOpenedPeak)")
+                logLine("selected mic: \"${opened.name}\" (${opened.format.displayLabel()}, peak=$firstOpenedPeak)")
+                return opened
+            }
+            probeCandidates(virtualFallback, minActivePeak = 20)?.let { return it }
+            error("no microphone available")
+        } finally {
+            firstOpened?.let { leaked ->
+                runCatching { leaked.line.stop() }
+                runCatching { leaked.line.close() }
+            }
         }
-        probeCandidates(virtualFallback, minActivePeak = 20)?.let { return it }
-        error("no microphone available")
     }
 
     private fun logLine(message: String) {
-        runCatching {
-            val dir = File(System.getProperty("user.home"), ".simpmusic")
-            dir.mkdirs()
-            val logFile = File(dir, "jarvis.log")
-            if (logFile.length() > 256L * 1024L) {
-                logFile.writeText("")
+        synchronized(logLock) {
+            runCatching {
+                val dir = File(System.getProperty("user.home"), ".simpmusic")
+                dir.mkdirs()
+                val logFile = File(dir, "jarvis.log")
+                if (logFile.length() > 256L * 1024L) {
+                    logFile.writeText("")
+                }
+                logFile.appendText("${java.time.Instant.now()} $message\n")
             }
-            logFile.appendText("${java.time.Instant.now()} $message\n")
         }
     }
 
     private fun log(e: Exception) {
-        runCatching {
-            val dir = File(System.getProperty("user.home"), ".simpmusic")
-            dir.mkdirs()
-            File(dir, "jarvis.log").appendText("${java.time.Instant.now()} ${e.stackTraceToString()}\n")
+        synchronized(logLock) {
+            runCatching {
+                val dir = File(System.getProperty("user.home"), ".simpmusic")
+                dir.mkdirs()
+                File(dir, "jarvis.log").appendText("${java.time.Instant.now()} ${e.stackTraceToString()}\n")
+            }
         }
     }
 
