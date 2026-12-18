@@ -236,9 +236,8 @@ fun LoginScreen(
                             coroutineScope.launch {
                                 val success = settingsViewModel.addAccount(cookie)
 
-                                createWebViewCookieManager().removeAllCookies()
-
                                 if (success) {
+                                    createWebViewCookieManager().removeAllCookies()
                                     viewModel.makeToast(getString(Res.string.login_success))
                                     navController.navigateUp()
                                 } else {
@@ -251,9 +250,8 @@ fun LoginScreen(
                             coroutineScope.launch {
                                 val success = settingsViewModel.addAccount(cookie)
 
-                                createWebViewCookieManager().removeAllCookies()
-
                                 if (success) {
+                                    createWebViewCookieManager().removeAllCookies()
                                     viewModel.makeToast(getString(Res.string.login_success))
                                     navController.navigateUp()
                                 } else {
