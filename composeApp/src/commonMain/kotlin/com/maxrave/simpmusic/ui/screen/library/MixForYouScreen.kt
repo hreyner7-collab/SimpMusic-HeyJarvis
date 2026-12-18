@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -48,9 +49,11 @@ import com.maxrave.simpmusic.extension.copy
 import com.maxrave.simpmusic.extension.rgbFactor
 import com.maxrave.simpmusic.getPlatform
 import com.maxrave.simpmusic.ui.component.AmbientGlowHeight
+import com.maxrave.simpmusic.ui.component.CombinedMixesShelf
 import com.maxrave.simpmusic.ui.component.GridLibraryPlaylist
 import com.maxrave.simpmusic.ui.theme.desktopPanelDark
 import com.maxrave.simpmusic.ui.theme.typo
+import com.maxrave.simpmusic.viewModel.HomeViewModel
 import com.maxrave.simpmusic.viewModel.LibraryViewModel
 import dev.chrisbanes.haze.HazeInput
 import com.maxrave.simpmusic.extension.optionalBarBlur
@@ -82,11 +85,14 @@ import simpmusic.composeapp.generated.resources.no_mixes_found
 fun MixForYouScreen(
     innerPadding: PaddingValues,
     viewModel: LibraryViewModel = koinViewModel(),
+    homeViewModel: HomeViewModel = koinViewModel(),
     navController: NavController,
     onScrolling: (onTop: Boolean) -> Unit = {},
 ) {
     val density = LocalDensity.current
     val mixForYou by viewModel.youTubeMixForYou.collectAsStateWithLifecycle()
+    val combinedMixes by homeViewModel.combinedMixes.collectAsStateWithLifecycle()
+    val isRefreshingCombinedMixes by homeViewModel.isRefreshingCombinedMixes.collectAsStateWithLifecycle()
     val hazeState = rememberHazeState()
     val gridState = rememberLazyGridState()
     // Home's rule, verbatim: transparent only while pixel-0 is on screen. onScrolling is too
@@ -166,15 +172,29 @@ fun MixForYouScreen(
                     .background(artworkScrimBrush(pageBackground)),
             )
         }
-        GridLibraryPlaylist(
-            navController,
-            innerPadding.copy(top = topAppBarHeight),
-            mixForYou,
-            emptyText = Res.string.no_mixes_found,
-            state = gridState,
-            onScrolling = onScrolling,
+        Column(
+            Modifier.padding(top = topAppBarHeight),
         ) {
-            viewModel.getYouTubeMixedForYou()
+            CombinedMixesShelf(
+                mixes = combinedMixes,
+                isRefreshing = isRefreshingCombinedMixes,
+                onRefresh = { homeViewModel.refreshCombinedMixes(forceRefresh = true) },
+                onPlayMix = { mix, startIndex, shuffle ->
+                    homeViewModel.playCombinedMix(mix, startIndex, shuffle)
+                },
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+            GridLibraryPlaylist(
+                navController,
+                innerPadding.copy(top = 0.dp),
+                mixForYou,
+                emptyText = Res.string.no_mixes_found,
+                state = gridState,
+                onScrolling = onScrolling,
+            ) {
+                viewModel.getYouTubeMixedForYou()
+                homeViewModel.refreshCombinedMixes(forceRefresh = true)
+            }
         }
     }
     // Transparent while the grid sits at pixel zero, frosted the moment it scrolls — the

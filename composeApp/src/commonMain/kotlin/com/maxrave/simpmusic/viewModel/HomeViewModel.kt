@@ -1,15 +1,21 @@
 package com.maxrave.simpmusic.viewModel
 
 import androidx.lifecycle.viewModelScope
+import com.maxrave.common.Config
 import com.maxrave.common.SELECTED_LANGUAGE
 import com.maxrave.common.SUPPORTED_LANGUAGE
 import com.maxrave.domain.data.entities.SongEntity
+import com.maxrave.domain.data.model.browse.album.Track
+import com.maxrave.domain.data.model.home.CombinedMix
 import com.maxrave.domain.data.model.home.HomeDataCombine
 import com.maxrave.domain.data.model.home.HomeItem
 import com.maxrave.domain.data.model.home.chart.Chart
 import com.maxrave.domain.data.model.mood.Mood
+import com.maxrave.domain.mediaservice.handler.PlaylistType
+import com.maxrave.domain.mediaservice.handler.QueueData
 import com.maxrave.domain.manager.DataStoreManager
 import com.maxrave.domain.manager.DataStoreManager.Values.TRUE
+import com.maxrave.domain.repository.CombinedMixRepository
 import com.maxrave.domain.repository.HomeRepository
 import com.maxrave.domain.utils.Resource
 import com.maxrave.logger.Logger
@@ -38,7 +44,15 @@ import simpmusic.composeapp.generated.resources.view_count
 class HomeViewModel(
     private val dataStoreManager: DataStoreManager,
     private val homeRepository: HomeRepository,
+    private val combinedMixRepository: CombinedMixRepository,
 ) : BaseViewModel() {
+    private val _combinedMixes: MutableStateFlow<List<CombinedMix>> = MutableStateFlow(emptyList())
+    val combinedMixes: StateFlow<List<CombinedMix>> = _combinedMixes
+
+    private val _isRefreshingCombinedMixes = MutableStateFlow(false)
+    val isRefreshingCombinedMixes: StateFlow<Boolean> = _isRefreshingCombinedMixes
+
+    private var combinedMixJob: Job? = null
     private val _homeItemList: MutableStateFlow<List<HomeItem>> =
         MutableStateFlow(arrayListOf())
     val homeItemList: StateFlow<List<HomeItem>> = _homeItemList
@@ -100,6 +114,7 @@ class HomeViewModel(
 
     init {
         homeJob = Job()
+        refreshCombinedMixes(forceRefresh = false)
         viewModelScope.launch {
             if (dataStoreManager.cookie.first().isEmpty() &&
                 dataStoreManager.shouldShowLogInRequiredAlert.first() == TRUE
@@ -446,9 +461,62 @@ class HomeViewModel(
         _params.value = params
     }
 
+    fun refreshCombinedMixes(forceRefresh: Boolean = true) {
+        combinedMixJob?.cancel()
+        combinedMixJob =
+            viewModelScope.launch {
+                if (forceRefresh) _isRefreshingCombinedMixes.value = true
+                try {
+                    combinedMixRepository
+                        .getCombinedMixes(forceRefresh = forceRefresh)
+                        .collect { mixes ->
+                            _combinedMixes.value = mixes
+                        }
+                } finally {
+                    _isRefreshingCombinedMixes.value = false
+                }
+            }
+    }
+
+    fun playCombinedMix(
+        mix: CombinedMix,
+        startIndex: Int = 0,
+        shuffle: Boolean = false,
+    ) {
+        val rawTracks = mix.tracks.map { it.toTrack() }
+        if (rawTracks.isEmpty()) return
+        val tracks: List<Track>
+        val playIndex: Int
+        if (shuffle) {
+            tracks = rawTracks.shuffled()
+            playIndex = 0
+        } else {
+            tracks = rawTracks
+            playIndex = startIndex.coerceIn(0, tracks.lastIndex)
+        }
+        val firstTrack = tracks[playIndex]
+        setShuffle(shuffle)
+        setQueueData(
+            QueueData.Data(
+                listTracks = tracks.toCollection(ArrayList()),
+                firstPlayedTrack = firstTrack,
+                playlistId = mix.id,
+                playlistName = mix.title,
+                playlistType = PlaylistType.PLAYLIST,
+                continuation = null,
+            ),
+        )
+        loadMediaItem(
+            anyTrack = firstTrack,
+            type = Config.PLAYLIST_CLICK,
+            index = playIndex,
+        )
+    }
+
     override fun onCleared() {
         super.onCleared()
         homeJob?.cancel()
+        combinedMixJob?.cancel()
     }
 
     companion object {

@@ -298,6 +298,8 @@ fun HomeScreen(
     val isScrollingUp = if (isDesktop) true else scrollState.isScrollingUp().value
     val accountInfo by viewModel.accountInfo.collectAsStateWithLifecycle()
     val homeData by viewModel.homeItemList.collectAsStateWithLifecycle()
+    val combinedMixes by viewModel.combinedMixes.collectAsStateWithLifecycle()
+    val isRefreshingCombinedMixes by viewModel.isRefreshingCombinedMixes.collectAsStateWithLifecycle()
     // Any shelf YouTube heads with the listener's own avatar over its title (Listen again is one of
     // several). Home's header already shows the avatar, so those shelves drop it and keep their name
     // and title. Matched on the name rather than on any shelf title, the way the old Welcome back row did.
@@ -455,6 +457,7 @@ fun HomeScreen(
     val onRefresh: () -> Unit = {
         isRefreshing = true
         viewModel.getHomeItemList(params, forceRefresh = true)
+        viewModel.refreshCombinedMixes(forceRefresh = true)
         Logger.w("HomeScreen", "onRefresh")
     }
     LaunchedEffect(key1 = reloadDestination) {
@@ -890,6 +893,14 @@ fun HomeScreen(
                                             Modifier.padding(bottom = 4.dp),
                                             onClick = {
                                                 navController.navigate(com.maxrave.simpmusic.ui.navigation.destination.dj.DjDestination)
+                                            },
+                                        )
+                                        com.maxrave.simpmusic.ui.component.CombinedMixesShelf(
+                                            mixes = combinedMixes,
+                                            isRefreshing = isRefreshingCombinedMixes,
+                                            onRefresh = { viewModel.refreshCombinedMixes(forceRefresh = true) },
+                                            onPlayMix = { mix, startIndex, shuffle ->
+                                                viewModel.playCombinedMix(mix, startIndex, shuffle)
                                             },
                                         )
                                     }
