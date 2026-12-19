@@ -108,28 +108,20 @@ fun CombinedMixesShelf(
         )
     }
 
-    Column(modifier = modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+    Column(modifier = modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "MIXED FOR YOU · YOUTUBE & SPOTIFY",
-                    style = typo().labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = "Your Combined Mixes",
-                    style = typo().headlineMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            Text(
+                text = "Mixed for you",
+                style = typo().headlineMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
             IconButton(onClick = onRefresh, enabled = !isRefreshing) {
                 if (isRefreshing) {
                     CircularProgressIndicator(
@@ -150,7 +142,6 @@ fun CombinedMixesShelf(
             modifier = Modifier.mouseDragScroll(listState, flingBehavior),
             state = listState,
             flingBehavior = flingBehavior,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(end = 8.dp),
         ) {
             items(mixes, key = { it.id }) { mix ->
@@ -170,78 +161,52 @@ private fun CombinedMixCard(
     onClick: () -> Unit,
     onQuickPlay: () -> Unit,
 ) {
-    Column(
+    val thumbSize = 160.dp
+    val (hoverModifier, hovered) = rememberCardHover(enabled = true)
+    Box(
         modifier =
             Modifier
-                .width(168.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .clickable(onClick = onClick)
-                .padding(bottom = 4.dp),
+                .then(hoverModifier)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onClick),
     ) {
-        Box(
+        Column(
             modifier =
                 Modifier
-                    .size(168.dp)
-                    .clip(RoundedCornerShape(14.dp)),
+                    .padding(horizontal = 8.dp, vertical = 10.dp)
+                    .width(thumbSize),
         ) {
-            MixArtworkCollage(
-                thumbnails = mix.thumbnails,
-                title = mix.title,
-                modifier = Modifier.fillMaxSize(),
-            )
-            // Subtle bottom scrim so the badge and play button stay legible on bright art.
             Box(
                 modifier =
                     Modifier
-                        .fillMaxWidth()
-                        .height(64.dp)
-                        .align(Alignment.BottomCenter)
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f)),
-                            ),
-                        ),
-            )
-            MixSourceBadge(
-                source = mix.source,
-                modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
-            )
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.94f),
-                modifier =
-                    Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(8.dp)
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onQuickPlay),
+                        .size(thumbSize)
+                        .aspectRatio(1f)
+                        .clip(RoundedCornerShape(8.dp)),
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = SimpIcons.PlayArrow,
-                        contentDescription = "Play ${mix.title}",
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
+                MixArtworkCollage(
+                    thumbnails = mix.thumbnails,
+                    title = mix.title,
+                    modifier = Modifier.fillMaxSize().hoverZoom(hovered),
+                )
+                HoverPlayButton(visible = hovered, onClick = onQuickPlay)
             }
+            Text(
+                text = mix.title,
+                style = typo().titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+            Text(
+                text = mix.subtitle,
+                style = typo().bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 2.dp),
+            )
         }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = mix.title,
-            style = typo().titleSmall.copy(fontWeight = FontWeight.SemiBold),
-            color = MaterialTheme.colorScheme.onBackground,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = mix.subtitle,
-            style = typo().bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
 }
 

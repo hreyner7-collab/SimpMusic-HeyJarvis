@@ -7,6 +7,7 @@ import com.maxrave.common.SUPPORTED_LANGUAGE
 import com.maxrave.domain.data.entities.SongEntity
 import com.maxrave.domain.data.model.browse.album.Track
 import com.maxrave.domain.data.model.home.CombinedMix
+import com.maxrave.domain.data.model.home.CombinedMixBuilder
 import com.maxrave.domain.data.model.home.HomeDataCombine
 import com.maxrave.domain.data.model.home.HomeItem
 import com.maxrave.domain.data.model.home.chart.Chart
@@ -483,8 +484,14 @@ class HomeViewModel(
         startIndex: Int = 0,
         shuffle: Boolean = false,
     ) {
-        val rawTracks = mix.tracks.map { it.toTrack() }
-        if (rawTracks.isEmpty()) return
+        val rawTracks =
+            mix.tracks
+                .filter { CombinedMixBuilder.isPlayableVideoId(it.videoId) }
+                .map { it.toTrack() }
+        if (rawTracks.isEmpty()) {
+            makeToast("No playable tracks in ${mix.title} — tap refresh")
+            return
+        }
         val tracks: List<Track>
         val playIndex: Int
         if (shuffle) {

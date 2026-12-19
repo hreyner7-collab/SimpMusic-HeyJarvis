@@ -93,8 +93,10 @@ import com.maxrave.simpmusic.ui.component.PinnedLibraryKind
 import com.maxrave.simpmusic.ui.component.PinnedLibrarySection
 import com.maxrave.simpmusic.ui.component.PlaylistPortabilitySheet
 import com.maxrave.simpmusic.ui.component.SmartPlaylistsSheet
+import com.maxrave.simpmusic.ui.component.CombinedMixesShelf
 import com.maxrave.simpmusic.ui.component.SpotifyLibraryTab
 import com.maxrave.simpmusic.ui.component.SpotifyOwnAppDialog
+import com.maxrave.simpmusic.viewModel.HomeViewModel
 import com.maxrave.simpmusic.ui.component.pinnedLibraryItemsFlow
 import com.maxrave.simpmusic.ui.component.togglePinLibraryItem
 import com.maxrave.simpmusic.ui.component.taste.ShareTasteSheet
@@ -155,6 +157,7 @@ import simpmusic.composeapp.generated.resources.your_youtube_playlists
 fun LibraryScreen(
     innerPadding: PaddingValues,
     viewModel: LibraryViewModel = koinViewModel(),
+    homeViewModel: HomeViewModel = koinViewModel(),
     sharedViewModel: SharedViewModel = koinInject(),
     navController: NavController,
     onScrolling: (onTop: Boolean) -> Unit = {},
@@ -290,6 +293,10 @@ fun LibraryScreen(
                 if (spotifyConnected) {
                     viewModel.loadSpotifyLibrary(forceRefresh = false)
                 }
+            }
+
+            LibraryChipType.SP_AND_YT_MUSIC -> {
+                homeViewModel.refreshCombinedMixes(forceRefresh = false)
             }
         }
     }
@@ -597,6 +604,40 @@ fun LibraryScreen(
                     onScrolling = onScrolling,
                 )
             }
+
+            LibraryChipType.SP_AND_YT_MUSIC -> {
+                val combinedMixes by homeViewModel.combinedMixes.collectAsStateWithLifecycle()
+                val isRefreshingMixes by homeViewModel.isRefreshingCombinedMixes.collectAsStateWithLifecycle()
+                androidx.compose.foundation.lazy.LazyColumn(
+                    contentPadding = innerPadding.copy(top = topAppBarHeight + 8.dp),
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                ) {
+                    item(key = "sp_yt_combined_mixes") {
+                        CombinedMixesShelf(
+                            mixes = combinedMixes,
+                            isRefreshing = isRefreshingMixes,
+                            onRefresh = { homeViewModel.refreshCombinedMixes(forceRefresh = true) },
+                            onPlayMix = { mix, startIndex, shuffle ->
+                                homeViewModel.playCombinedMix(mix, startIndex, shuffle)
+                            },
+                        )
+                    }
+                    if (combinedMixes.isEmpty() && !isRefreshingMixes) {
+                        item(key = "sp_yt_empty") {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                                horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+                            ) {
+                                Text(
+                                    text = "Play a few songs on YouTube or connect Spotify to generate your SP & YT Music mixes.",
+                                    style = typo().bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
     sharingTaste?.let { profile ->
@@ -724,6 +765,7 @@ fun LibraryScreen(
                             LibraryChipType.CHART -> stringResource(Res.string.simpmusic_charts)
                             LibraryChipType.WRAPPED -> stringResource(Res.string.wrapped)
                             LibraryChipType.SPOTIFY_PLAYLIST -> "Spotify"
+                            LibraryChipType.SP_AND_YT_MUSIC -> "SP & YT Music"
                         },
                     backdrop = chipBackdrop,
                 ) {
