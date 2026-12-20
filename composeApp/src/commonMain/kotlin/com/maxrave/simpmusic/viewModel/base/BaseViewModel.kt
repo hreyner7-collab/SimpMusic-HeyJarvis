@@ -6,10 +6,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.maxrave.common.Config
 import com.maxrave.domain.data.model.browse.album.Track
+import com.maxrave.domain.data.model.home.CombinedMixBuilder
 import com.maxrave.domain.data.model.streams.YouTubeWatchEndpoint
 import com.maxrave.domain.mediaservice.handler.MediaPlayerHandler
 import com.maxrave.domain.mediaservice.handler.PlaylistType
 import com.maxrave.domain.mediaservice.handler.QueueData
+import com.maxrave.domain.repository.CombinedMixRepository
 import com.maxrave.domain.repository.SongRepository
 import com.maxrave.domain.utils.Resource
 import com.maxrave.domain.utils.isRadioQueueId
@@ -159,6 +161,7 @@ abstract class BaseViewModel :
     }
 
     private val playbackSongRepository: SongRepository by inject<SongRepository>()
+    private val combinedMixRepository: CombinedMixRepository by inject<CombinedMixRepository>()
 
     /**
      * Plays what a YouTube play button points at, as the queue `/next` returns for it: a song's
@@ -169,6 +172,43 @@ abstract class BaseViewModel :
         endpoint: YouTubeWatchEndpoint,
         name: String,
     ) {
+        val pid = endpoint.playlistId
+        if (pid != null && pid.startsWith("combined_")) {
+            viewModelScope.launch {
+                val mix =
+                    combinedMixRepository.getMixById(pid)
+                        ?: combinedMixRepository
+                            .getCombinedMixes(forceRefresh = false)
+                            .let { flow ->
+                                var latest: List<com.maxrave.domain.data.model.home.CombinedMix> = emptyList()
+                                flow.collect { latest = it }
+                                latest.firstOrNull { it.id == pid }
+                            }
+                val tracks =
+                    mix
+                        ?.tracks
+                        ?.filter { CombinedMixBuilder.isPlayableVideoId(it.videoId) }
+                        ?.map { it.toTrack() }
+                        .orEmpty()
+                if (tracks.isNotEmpty()) {
+                    setShuffle(false)
+                    setQueueData(
+                        QueueData.Data(
+                            listTracks = tracks.toCollection(arrayListOf<Track>()),
+                            firstPlayedTrack = tracks.first(),
+                            playlistId = pid,
+                            playlistName = mix?.title ?: name,
+                            playlistType = PlaylistType.PLAYLIST,
+                            continuation = null,
+                        ),
+                    )
+                    loadMediaItem(tracks.first(), Config.PLAYLIST_CLICK, 0)
+                } else {
+                    makeToast(getString(Res.string.error))
+                }
+            }
+            return
+        }
         viewModelScope.launch {
             playbackSongRepository.getRadioFromEndpoint(endpoint).collectLatest { res ->
                 val tracks = res.data?.first

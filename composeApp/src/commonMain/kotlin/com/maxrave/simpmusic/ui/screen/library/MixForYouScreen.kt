@@ -41,6 +41,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import com.kmpalette.loader.rememberNetworkLoader
 import com.kmpalette.rememberDominantColorState
+import com.maxrave.domain.data.type.PlaylistType
+import com.maxrave.domain.utils.LocalResource
 import com.maxrave.simpmusic.Platform
 import com.maxrave.simpmusic.extension.angledGradientBackground
 import com.maxrave.simpmusic.extension.artworkScrimBrush
@@ -49,7 +51,6 @@ import com.maxrave.simpmusic.extension.copy
 import com.maxrave.simpmusic.extension.rgbFactor
 import com.maxrave.simpmusic.getPlatform
 import com.maxrave.simpmusic.ui.component.AmbientGlowHeight
-import com.maxrave.simpmusic.ui.component.CombinedMixesShelf
 import com.maxrave.simpmusic.ui.component.GridLibraryPlaylist
 import com.maxrave.simpmusic.ui.theme.desktopPanelDark
 import com.maxrave.simpmusic.ui.theme.typo
@@ -126,11 +127,27 @@ fun MixForYouScreen(
             loader = networkLoader,
         )
     val firstMixThumbnail =
-        mixForYou.data
-            ?.firstOrNull()
+        combinedMixes
+            .firstOrNull()
             ?.thumbnails
-            ?.lastOrNull()
-            ?.url
+            ?.firstOrNull()
+            ?: mixForYou.data
+                ?.firstOrNull()
+                ?.thumbnails
+                ?.lastOrNull()
+                ?.url
+    val mergedMixesResource: LocalResource<List<PlaylistType>> =
+        remember(combinedMixes, mixForYou, isRefreshingCombinedMixes) {
+            val combinedList = ArrayList<PlaylistType>(combinedMixes.size + (mixForYou.data?.size ?: 0))
+            combinedList.addAll(combinedMixes)
+            mixForYou.data?.let { combinedList.addAll(it) }
+            when {
+                combinedList.isNotEmpty() -> LocalResource.Success(combinedList)
+                mixForYou is LocalResource.Loading || isRefreshingCombinedMixes -> LocalResource.Loading()
+                mixForYou is LocalResource.Error -> LocalResource.Error(mixForYou.message ?: "Error")
+                else -> LocalResource.Success(emptyList())
+            }
+        }
     LaunchedEffect(firstMixThumbnail) {
         firstMixThumbnail?.let { dominantColorState.updateFrom(Url(it)) }
     }
@@ -172,29 +189,16 @@ fun MixForYouScreen(
                     .background(artworkScrimBrush(pageBackground)),
             )
         }
-        Column(
-            Modifier.padding(top = topAppBarHeight),
+        GridLibraryPlaylist(
+            navController,
+            innerPadding.copy(top = topAppBarHeight),
+            mergedMixesResource,
+            emptyText = Res.string.no_mixes_found,
+            state = gridState,
+            onScrolling = onScrolling,
         ) {
-            CombinedMixesShelf(
-                mixes = combinedMixes,
-                isRefreshing = isRefreshingCombinedMixes,
-                onRefresh = { homeViewModel.refreshCombinedMixes(forceRefresh = true) },
-                onPlayMix = { mix, startIndex, shuffle ->
-                    homeViewModel.playCombinedMix(mix, startIndex, shuffle)
-                },
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
-            GridLibraryPlaylist(
-                navController,
-                innerPadding.copy(top = 0.dp),
-                mixForYou,
-                emptyText = Res.string.no_mixes_found,
-                state = gridState,
-                onScrolling = onScrolling,
-            ) {
-                viewModel.getYouTubeMixedForYou()
-                homeViewModel.refreshCombinedMixes(forceRefresh = true)
-            }
+            viewModel.getYouTubeMixedForYou()
+            homeViewModel.refreshCombinedMixes(forceRefresh = true)
         }
     }
     // Transparent while the grid sits at pixel zero, frosted the moment it scrolls — the

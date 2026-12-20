@@ -46,6 +46,7 @@ import com.maxrave.domain.data.entities.AlbumEntity
 import com.maxrave.domain.data.entities.LocalPlaylistEntity
 import com.maxrave.domain.data.entities.PlaylistEntity
 import com.maxrave.domain.data.entities.PodcastsEntity
+import com.maxrave.domain.data.model.home.CombinedMix
 import com.maxrave.domain.data.model.searchResult.playlists.PlaylistsResult
 import com.maxrave.domain.data.type.ChartItem
 import com.maxrave.domain.data.type.MonthlyRecapItem
@@ -238,6 +239,15 @@ internal inline fun <reified T> GridLibraryPlaylist(
                         HomeItemContentPlaylist(
                             onClick = {
                                 when (item) {
+                                    is CombinedMix -> {
+                                        navController.navigate(
+                                            PlaylistDestination(
+                                                playlistId = item.id,
+                                                isYourYouTubePlaylist = false,
+                                            ),
+                                        )
+                                    }
+
                                     is ChartItem -> {
                                         navController.navigate(
                                             PlaylistDestination(

@@ -62,6 +62,7 @@ import coil3.request.crossfade
 import com.maxrave.common.LibraryChipType
 import com.maxrave.domain.data.entities.SongEntity
 import com.maxrave.domain.data.model.taste.TasteProfile
+import com.maxrave.domain.data.type.PlaylistType
 import com.maxrave.domain.manager.DataStoreManager
 import com.maxrave.domain.utils.LocalResource
 import com.maxrave.domain.utils.musicOnlyModeFlow
@@ -93,7 +94,6 @@ import com.maxrave.simpmusic.ui.component.PinnedLibraryKind
 import com.maxrave.simpmusic.ui.component.PinnedLibrarySection
 import com.maxrave.simpmusic.ui.component.PlaylistPortabilitySheet
 import com.maxrave.simpmusic.ui.component.SmartPlaylistsSheet
-import com.maxrave.simpmusic.ui.component.CombinedMixesShelf
 import com.maxrave.simpmusic.ui.component.SpotifyLibraryTab
 import com.maxrave.simpmusic.ui.component.SpotifyOwnAppDialog
 import com.maxrave.simpmusic.viewModel.HomeViewModel
@@ -297,6 +297,15 @@ fun LibraryScreen(
 
             LibraryChipType.SP_AND_YT_MUSIC -> {
                 homeViewModel.refreshCombinedMixes(forceRefresh = false)
+                if (yourLocalPlaylist.data == null) {
+                    viewModel.getLocalPlaylist()
+                }
+                if (loggedIn && youTubePlaylist.data.isNullOrEmpty()) {
+                    viewModel.getYouTubePlaylist()
+                }
+                if (spotifyConnected) {
+                    viewModel.loadSpotifyLibrary(forceRefresh = false)
+                }
             }
         }
     }
@@ -608,34 +617,30 @@ fun LibraryScreen(
             LibraryChipType.SP_AND_YT_MUSIC -> {
                 val combinedMixes by homeViewModel.combinedMixes.collectAsStateWithLifecycle()
                 val isRefreshingMixes by homeViewModel.isRefreshingCombinedMixes.collectAsStateWithLifecycle()
-                androidx.compose.foundation.lazy.LazyColumn(
-                    contentPadding = innerPadding.copy(top = topAppBarHeight + 8.dp),
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-                ) {
-                    item(key = "sp_yt_combined_mixes") {
-                        CombinedMixesShelf(
-                            mixes = combinedMixes,
-                            isRefreshing = isRefreshingMixes,
-                            onRefresh = { homeViewModel.refreshCombinedMixes(forceRefresh = true) },
-                            onPlayMix = { mix, startIndex, shuffle ->
-                                homeViewModel.playCombinedMix(mix, startIndex, shuffle)
-                            },
-                        )
-                    }
-                    if (combinedMixes.isEmpty() && !isRefreshingMixes) {
-                        item(key = "sp_yt_empty") {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
-                                horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
-                            ) {
-                                Text(
-                                    text = "Play a few songs on YouTube or connect Spotify to generate your SP & YT Music mixes.",
-                                    style = typo().bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+                val spAndYtPlaylists: LocalResource<List<PlaylistType>> =
+                    remember(combinedMixes, yourLocalPlaylist, youTubePlaylist, isRefreshingMixes) {
+                        val merged = ArrayList<PlaylistType>()
+                        merged.addAll(combinedMixes)
+                        yourLocalPlaylist.data?.let { merged.addAll(it) }
+                        youTubePlaylist.data?.let { merged.addAll(it) }
+                        when {
+                            merged.isNotEmpty() -> LocalResource.Success(merged)
+                            isRefreshingMixes || yourLocalPlaylist is LocalResource.Loading || youTubePlaylist is LocalResource.Loading ->
+                                LocalResource.Loading()
+                            else -> LocalResource.Success(emptyList())
                         }
                     }
+                GridLibraryPlaylist(
+                    navController,
+                    innerPadding.copy(top = topAppBarHeight),
+                    spAndYtPlaylists,
+                    emptyText = Res.string.no_playlists_added,
+                    onScrolling = onScrolling,
+                ) {
+                    homeViewModel.refreshCombinedMixes(forceRefresh = true)
+                    viewModel.getLocalPlaylist()
+                    if (loggedIn) viewModel.getYouTubePlaylist()
+                    if (spotifyConnected) viewModel.loadSpotifyLibrary(forceRefresh = true)
                 }
             }
         }

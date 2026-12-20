@@ -88,9 +88,12 @@ import com.maxrave.domain.data.model.browse.album.Track
 import com.maxrave.domain.data.model.browse.artist.ResultAlbum
 import com.maxrave.domain.data.model.browse.artist.ResultPlaylist
 import com.maxrave.domain.data.model.browse.artist.ResultSingle
+import com.maxrave.domain.data.model.home.CombinedMix
 import com.maxrave.domain.data.model.home.Content
 import com.maxrave.domain.data.model.home.HomeItem
 import com.maxrave.domain.data.model.home.HomeItem.MoreEndpoint
+import com.maxrave.domain.repository.SpotifyLibraryItem
+import com.maxrave.domain.repository.SpotifyLibraryKind
 import com.maxrave.domain.data.model.home.chart.ItemArtist
 import com.maxrave.domain.data.model.home.chart.ItemVideo
 import com.maxrave.domain.data.model.mood.genre.ItemsPlaylist
@@ -618,6 +621,8 @@ fun HomeItemContentPlaylist(
         ) {
             val thumb =
                 when (data) {
+                    is CombinedMix -> data.thumbnails.firstOrNull()
+                    is SpotifyLibraryItem -> data.thumbnailUrl
                     is Content -> data.thumbnails.lastOrNull()?.url
                     is com.maxrave.domain.data.model.mood.genre.Content -> data.thumbnail?.lastOrNull()?.url
                     is com.maxrave.domain.data.model.mood.moodmoments.Content -> data.thumbnails?.lastOrNull()?.url
@@ -639,7 +644,94 @@ fun HomeItemContentPlaylist(
                     is MonthlyRecapItem -> null
                     else -> null
                 }
+            val collageUrls =
+                when (data) {
+                    is CombinedMix -> data.thumbnails.takeIf { it.size >= 4 }
+                    is Content ->
+                        if (data.playlistId?.startsWith("combined_") == true && data.thumbnails.size >= 4) {
+                            data.thumbnails.map { it.url }
+                        } else {
+                            null
+                        }
+                    else -> null
+                }
             Box {
+                if (collageUrls != null) {
+                    val context = LocalPlatformContext.current
+                    val reduceAnim = com.maxrave.simpmusic.utils.LocalPerformanceSettings.current.reduceAnimations
+                    Column(
+                        modifier =
+                            (if (fillMaxWidth) Modifier.fillMaxWidth() else Modifier.size(thumbSize))
+                                .aspectRatio(1f)
+                                .clip(ArtworkShape)
+                                .hoverZoom(hovered),
+                    ) {
+                        Row(Modifier.weight(1f).fillMaxWidth()) {
+                            AsyncImage(
+                                model =
+                                    ImageRequest
+                                        .Builder(context)
+                                        .data(collageUrls[0])
+                                        .diskCachePolicy(CachePolicy.ENABLED)
+                                        .diskCacheKey(collageUrls[0])
+                                        .crossfade(!reduceAnim)
+                                        .build(),
+                                placeholder = rememberHolderPainter(),
+                                error = rememberHolderPainter(),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.weight(1f).fillMaxSize(),
+                            )
+                            AsyncImage(
+                                model =
+                                    ImageRequest
+                                        .Builder(context)
+                                        .data(collageUrls[1])
+                                        .diskCachePolicy(CachePolicy.ENABLED)
+                                        .diskCacheKey(collageUrls[1])
+                                        .crossfade(!reduceAnim)
+                                        .build(),
+                                placeholder = rememberHolderPainter(),
+                                error = rememberHolderPainter(),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.weight(1f).fillMaxSize(),
+                            )
+                        }
+                        Row(Modifier.weight(1f).fillMaxWidth()) {
+                            AsyncImage(
+                                model =
+                                    ImageRequest
+                                        .Builder(context)
+                                        .data(collageUrls[2])
+                                        .diskCachePolicy(CachePolicy.ENABLED)
+                                        .diskCacheKey(collageUrls[2])
+                                        .crossfade(!reduceAnim)
+                                        .build(),
+                                placeholder = rememberHolderPainter(),
+                                error = rememberHolderPainter(),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.weight(1f).fillMaxSize(),
+                            )
+                            AsyncImage(
+                                model =
+                                    ImageRequest
+                                        .Builder(context)
+                                        .data(collageUrls[3])
+                                        .diskCachePolicy(CachePolicy.ENABLED)
+                                        .diskCacheKey(collageUrls[3])
+                                        .crossfade(!reduceAnim)
+                                        .build(),
+                                placeholder = rememberHolderPainter(),
+                                error = rememberHolderPainter(),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.weight(1f).fillMaxSize(),
+                            )
+                        }
+                    }
+                } else {
                 AsyncImage(
                     model =
                         ImageRequest
@@ -651,6 +743,22 @@ fun HomeItemContentPlaylist(
                             .build(),
                     placeholder =
                         when (data) {
+                            is CombinedMix -> {
+                                painterPlaylistThumbnail(
+                                    data.title,
+                                    style = typo().bodySmall,
+                                    thumbSize * 0.9f to thumbSize * 0.9f,
+                                )
+                            }
+
+                            is SpotifyLibraryItem -> {
+                                painterPlaylistThumbnail(
+                                    data.title,
+                                    style = typo().bodySmall,
+                                    thumbSize * 0.9f to thumbSize * 0.9f,
+                                )
+                            }
+
                             is LocalPlaylistEntity -> {
                                 painterPlaylistThumbnail(
                                     data.title,
@@ -684,6 +792,22 @@ fun HomeItemContentPlaylist(
                         },
                     error =
                         when (data) {
+                            is CombinedMix -> {
+                                painterPlaylistThumbnail(
+                                    data.title,
+                                    style = typo().bodySmall,
+                                    thumbSize * 0.9f to thumbSize * 0.9f,
+                                )
+                            }
+
+                            is SpotifyLibraryItem -> {
+                                painterPlaylistThumbnail(
+                                    data.title,
+                                    style = typo().bodySmall,
+                                    thumbSize * 0.9f to thumbSize * 0.9f,
+                                )
+                            }
+
                             is LocalPlaylistEntity -> {
                                 painterPlaylistThumbnail(
                                     data.title,
@@ -724,11 +848,14 @@ fun HomeItemContentPlaylist(
                                 ArtworkShape,
                             ).hoverZoom(hovered),
                 )
+                }
                 if (onPlay != null) HoverPlayButton(visible = hovered, onClick = onPlay)
             }
             Text(
                 text =
                     when (data) {
+                        is CombinedMix -> data.title
+                        is SpotifyLibraryItem -> data.title
                         is Content -> data.title
                         is com.maxrave.domain.data.model.mood.genre.Content -> data.title.title
                         is com.maxrave.domain.data.model.mood.moodmoments.Content -> data.title
@@ -757,6 +884,17 @@ fun HomeItemContentPlaylist(
             Text(
                 text =
                     when (data) {
+                        is CombinedMix -> data.subtitle
+                        is SpotifyLibraryItem -> {
+                            val kindLabel =
+                                when (data.kind) {
+                                    SpotifyLibraryKind.LIKED_SONGS -> "Liked Songs"
+                                    SpotifyLibraryKind.PLAYLIST -> data.subtitle.ifBlank { "Spotify" }
+                                    SpotifyLibraryKind.ALBUM -> "Album · ${data.subtitle}"
+                                    SpotifyLibraryKind.TRACK -> "Track"
+                                }
+                            if (data.trackCount > 0) "$kindLabel · ${data.trackCount} tracks" else kindLabel
+                        }
                         is Content -> {
                             data.description
                                 ?: if (data.playlistId == null) {

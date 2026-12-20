@@ -307,22 +307,34 @@ fun HomeScreen(
     val musicOnlyFlow = remember(dataStoreManager) { dataStoreManager.musicOnlyModeFlow() }
     val musicOnlyMode by musicOnlyFlow.collectAsStateWithLifecycle(initialValue = false)
     val homeShelves =
-        remember(homeData, accountInfo, musicOnlyMode) {
+        remember(homeData, combinedMixes, accountInfo, musicOnlyMode) {
             val accountName = accountInfo?.first
-            homeData
-                .filterNot { shelf ->
-                    musicOnlyMode &&
-                        (
-                            shelf.title.contains("podcast", ignoreCase = true) ||
-                                shelf.title.contains("episode", ignoreCase = true)
-                        )
-                }.map { shelf ->
-                    if (!accountName.isNullOrBlank() && shelf.subtitle.equals(accountName, ignoreCase = true)) {
-                        shelf.copy(thumbnail = null)
-                    } else {
-                        shelf
+            val mappedHome =
+                homeData
+                    .filterNot { shelf ->
+                        musicOnlyMode &&
+                            (
+                                shelf.title.contains("podcast", ignoreCase = true) ||
+                                    shelf.title.contains("episode", ignoreCase = true)
+                            )
+                    }.map { shelf ->
+                        if (!accountName.isNullOrBlank() && shelf.subtitle.equals(accountName, ignoreCase = true)) {
+                            shelf.copy(thumbnail = null)
+                        } else {
+                            shelf
+                        }
                     }
-                }
+            if (combinedMixes.isEmpty()) {
+                mappedHome
+            } else {
+                val mixShelf =
+                    HomeItem(
+                        contents = combinedMixes.map { it.toHomeContent() },
+                        title = "Mixed for you",
+                        subtitle = "Spotify & YouTube",
+                    )
+                listOf(mixShelf) + mappedHome
+            }
         }
     val newRelease by viewModel.newRelease.collectAsStateWithLifecycle()
     val chart by viewModel.chart.collectAsStateWithLifecycle()
@@ -792,7 +804,7 @@ fun HomeScreen(
         ) {
             Crossfade(targetState = loading, label = "Home Shimmer") { loading ->
                 if (!loading) {
-                    if (homeData.isEmpty()) {
+                    if (homeShelves.isEmpty()) {
                         OfflineErrorState(
                             onRetry = onRefresh,
                             onOpenDownloaded = {
@@ -893,14 +905,6 @@ fun HomeScreen(
                                             Modifier.padding(bottom = 4.dp),
                                             onClick = {
                                                 navController.navigate(com.maxrave.simpmusic.ui.navigation.destination.dj.DjDestination)
-                                            },
-                                        )
-                                        com.maxrave.simpmusic.ui.component.CombinedMixesShelf(
-                                            mixes = combinedMixes,
-                                            isRefreshing = isRefreshingCombinedMixes,
-                                            onRefresh = { viewModel.refreshCombinedMixes(forceRefresh = true) },
-                                            onPlayMix = { mix, startIndex, shuffle ->
-                                                viewModel.playCombinedMix(mix, startIndex, shuffle)
                                             },
                                         )
                                     }

@@ -16,6 +16,7 @@ import com.maxrave.domain.extension.now
 import com.maxrave.domain.mediaservice.handler.DownloadHandler
 import com.maxrave.domain.mediaservice.handler.PlaylistType
 import com.maxrave.domain.mediaservice.handler.QueueData
+import com.maxrave.domain.repository.CombinedMixRepository
 import com.maxrave.domain.repository.LocalPlaylistRepository
 import com.maxrave.domain.repository.PlaylistRepository
 import com.maxrave.domain.repository.SongRepository
@@ -66,6 +67,7 @@ class PlaylistViewModel(
     private val songRepository: SongRepository,
     private val localPlaylistRepository: LocalPlaylistRepository,
     private val playlistRepository: PlaylistRepository,
+    private val combinedMixRepository: CombinedMixRepository,
 ) : BaseViewModel() {
     val downloadUtils: DownloadHandler by inject<DownloadHandler>()
     private val streamPrewarmer: StreamPrewarmer? by lazy { runCatching { getKoin().get<StreamPrewarmer>() }.getOrNull() }
@@ -216,6 +218,48 @@ class PlaylistViewModel(
         }
         resetData()
         viewModelScope.launch {
+            if (id.startsWith("combined_")) {
+                val mix =
+                    combinedMixRepository.getMixById(id)
+                        ?: run {
+                            var latest: List<com.maxrave.domain.data.model.home.CombinedMix> = emptyList()
+                            combinedMixRepository.getCombinedMixes(forceRefresh = false).collect { latest = it }
+                            latest.firstOrNull { it.id == id }
+                        }
+                if (mix != null) {
+                    val browse = mix.toPlaylistBrowse(now().year.toString())
+                    FastPageCache.putPlaylist(
+                        id,
+                        FastPageCache.PlaylistSnapshot(
+                            browse = browse,
+                            continuation = null,
+                            isRadio = false,
+                        ),
+                    )
+                    _uiState.value =
+                        Success(
+                            data =
+                                PlaylistState(
+                                    id = browse.id,
+                                    title = browse.title,
+                                    isRadio = false,
+                                    author = browse.author,
+                                    thumbnail = browse.thumbnails.firstOrNull()?.url,
+                                    description = browse.description,
+                                    trackCount = browse.trackCount,
+                                    year = browse.year,
+                                ),
+                        )
+                    _tracks.value = browse.tracks
+                    streamPrewarmer?.prewarmTracks(browse.tracks, maxTracks = 2)
+                    _continuation.value = null
+                    _tracksListState.value = ListState.PAGINATION_EXHAUST
+                    getPlaylistEntity(id = browse.id, playlistBrowse = browse)
+                } else {
+                    _uiState.value = Error("Mix not found")
+                }
+                return@launch
+            }
             // Check radio
             if (id.isRadioPlaylistId()) {
                 playlistRepository
@@ -626,7 +670,14 @@ class PlaylistViewModel(
             }
 
             PlaylistUIEvent.StartRadio -> {
-                val radioEndpoint = data.radioEndpoint
+                val radioEndpoint =
+                    data.radioEndpoint
+                        ?: tracks.value.firstOrNull()?.videoId?.takeIf { it.isNotBlank() }?.let { firstId ->
+                            com.maxrave.domain.data.model.streams.YouTubeWatchEndpoint(
+                                videoId = firstId,
+                                playlistId = "RDAMVM$firstId",
+                            )
+                        }
                 if (radioEndpoint == null) {
                     makeToast(
                         getString(Res.string.radio_not_available),
