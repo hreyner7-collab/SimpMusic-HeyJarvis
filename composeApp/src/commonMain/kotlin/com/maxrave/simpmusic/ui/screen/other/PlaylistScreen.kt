@@ -1447,8 +1447,35 @@ fun PlaylistScreen(
             }
 
             is PlaylistUIState.Error -> {
-                viewModel.makeToast("Error: ${state.message}")
-                navController.navigateUp()
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(
+                            text = state.message?.takeIf { it.isNotBlank() } ?: stringResource(Res.string.error),
+                            style = typo().titleMedium,
+                            color = Color.White,
+                            textAlign = TextAlign.Center,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            TextButton(onClick = { navController.navigateUp() }) {
+                                Text(text = "Back", color = Color.White.copy(alpha = 0.8f))
+                            }
+                            TextButton(
+                                onClick = {
+                                    com.maxrave.simpmusic.utils.FastPageCache.invalidatePlaylist(id)
+                                    viewModel.getData(id)
+                                },
+                            ) {
+                                Text(text = "Retry", color = androidx.compose.material3.MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                }
             }
         }
     }

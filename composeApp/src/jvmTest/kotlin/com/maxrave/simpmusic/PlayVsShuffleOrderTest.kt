@@ -231,7 +231,8 @@ class PlayVsShuffleOrderTest {
                 } as PlaylistRepository
 
             withKoinMocks(handler, songRepo) {
-                val vm = PlaylistViewModel(songRepo, localPlaylistRepo, playlistRepo)
+                val combinedMixRepo = proxyRepo(com.maxrave.domain.repository.CombinedMixRepository::class.java)
+                val vm = PlaylistViewModel(songRepo, localPlaylistRepo, playlistRepo, combinedMixRepo)
                 try {
                     vm.getData("VLPL_SKEPTA_TOP")
                     delay(80L)

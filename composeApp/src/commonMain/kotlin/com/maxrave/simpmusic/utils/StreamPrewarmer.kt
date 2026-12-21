@@ -100,7 +100,9 @@ class StreamPrewarmer(
         tracks: List<Track>,
         maxTracks: Int = 2,
     ): List<Job> {
-        if (tracks.isEmpty() || maxTracks <= 0) return emptyList()
+        if (tracks.isEmpty()) return emptyList()
+        com.maxrave.domain.data.player.TrackMetadataRegistry.putAll(tracks)
+        if (maxTracks <= 0) return emptyList()
         if (isInFailureBackoff()) return emptyList()
         val candidates =
             tracks

@@ -99,6 +99,7 @@ class PlaylistViewModel(
     private var playlistEntityJob: Job? = null
     private var newUpdateJob: Job? = null
     private var checkDownloadedPlaylist: Job? = null
+    private var loadDataJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -180,6 +181,9 @@ class PlaylistViewModel(
     private fun resetData() {
         _uiState.value = Loading
         _playlistEntity.value = null
+        _tracks.value = emptyList()
+        _continuation.value = null
+        _tracksListState.value = ListState.IDLE
         _downloadedList.value = emptyList()
         _listColors.value = emptyList()
         checkDownloadedPlaylist?.cancel()
@@ -187,9 +191,11 @@ class PlaylistViewModel(
     }
 
     fun getData(id: String) {
+        loadDataJob?.cancel()
         val cachedPlaylist = FastPageCache.getPlaylist(id)
         if (cachedPlaylist != null) {
             val data = cachedPlaylist.browse
+            com.maxrave.domain.data.player.TrackMetadataRegistry.putAll(data.tracks)
             _uiState.value =
                 Success(
                     data =
@@ -217,7 +223,8 @@ class PlaylistViewModel(
             return
         }
         resetData()
-        viewModelScope.launch {
+        loadDataJob =
+            viewModelScope.launch {
             if (id.startsWith("combined_")) {
                 val mix =
                     combinedMixRepository.getMixById(id)
@@ -228,6 +235,7 @@ class PlaylistViewModel(
                         }
                 if (mix != null) {
                     val browse = mix.toPlaylistBrowse(now().year.toString())
+                    com.maxrave.domain.data.player.TrackMetadataRegistry.putAll(browse.tracks)
                     FastPageCache.putPlaylist(
                         id,
                         FastPageCache.PlaylistSnapshot(
@@ -262,6 +270,7 @@ class PlaylistViewModel(
             }
             // Check radio
             if (id.isRadioPlaylistId()) {
+                var emitted = false
                 playlistRepository
                     .getRadio(
                         id,
@@ -269,9 +278,11 @@ class PlaylistViewModel(
                         defaultDescription = getString(Res.string.auto_created_by_youtube_music),
                         viewString = getString(Res.string.view_count),
                     ).collect { res ->
+                        emitted = true
                         val data = res.data
                         when (res) {
-                            is Resource.Success if (data != null) -> {
+                            is Resource.Success if (data != null && data.first.tracks.isNotEmpty()) -> {
+                                com.maxrave.domain.data.player.TrackMetadataRegistry.putAll(data.first.tracks)
                                 FastPageCache.putPlaylist(
                                     id,
                                     FastPageCache.PlaylistSnapshot(
@@ -300,7 +311,8 @@ class PlaylistViewModel(
                                 _tracks.value = data.first.tracks
                                 streamPrewarmer?.prewarmTracks(data.first.tracks, maxTracks = 2)
                                 _continuation.value = data.second
-                                if (data.second.isNullOrEmpty()) _tracksListState.value = ListState.PAGINATION_EXHAUST
+                                _tracksListState.value =
+                                    if (data.second.isNullOrEmpty()) ListState.PAGINATION_EXHAUST else ListState.IDLE
                                 playlistRepository.insertRadioPlaylist(data.first.toPlaylistEntity())
                             }
 
@@ -309,14 +321,20 @@ class PlaylistViewModel(
                             }
                         }
                     }
+                if (!emitted) {
+                    _uiState.value = Error("Failed to load mix")
+                }
             } else {
                 // This is an online playlist
+                var emitted = false
                 playlistRepository
                     .getPlaylistData(id, getString(Res.string.view_count))
                     .collect { res ->
+                        emitted = true
                         val data = res.data
                         when (res) {
                             is Resource.Success if (data != null) -> {
+                                com.maxrave.domain.data.player.TrackMetadataRegistry.putAll(data.first.tracks)
                                 FastPageCache.putPlaylist(
                                     id,
                                     FastPageCache.PlaylistSnapshot(
@@ -347,15 +365,19 @@ class PlaylistViewModel(
                                 _tracks.value = data.first.tracks
                                 streamPrewarmer?.prewarmTracks(data.first.tracks, maxTracks = 2)
                                 _continuation.value = data.second
-                                if (data.second.isNullOrEmpty()) _tracksListState.value = ListState.PAGINATION_EXHAUST
+                                _tracksListState.value =
+                                    if (data.second.isNullOrEmpty()) ListState.PAGINATION_EXHAUST else ListState.IDLE
                                 getPlaylistEntity(id = data.first.id, playlistBrowse = data.first)
                             }
 
                             else -> {
-                                getPlaylistEntity(id)
+                                getPlaylistEntity(id, fallbackErrorMessage = res.message)
                             }
                         }
                     }
+                if (!emitted) {
+                    getPlaylistEntity(id, fallbackErrorMessage = "Failed to load playlist")
+                }
             }
         }
     }
@@ -376,22 +398,26 @@ class PlaylistViewModel(
                         continuation,
                         fromPlaylist = true,
                     ).collectLatest { res ->
-                        res.first?.forEach { track ->
-                            songRepository
-                                .insertSong(
-                                    track
-                                        .toSongEntity()
-                                        .copy(
-                                            inLibrary = Config.REMOVED_SONG_DATE_TIME,
-                                        ),
-                                ).singleOrNull()
-                                ?.let {
-                                    log("Insert song: $it")
-                                }
+                        val appended = res.first.orEmpty()
+                        com.maxrave.domain.data.player.TrackMetadataRegistry.putAll(appended)
+                        if (uiState.value.data?.isRadio != true) {
+                            appended.forEach { track ->
+                                songRepository
+                                    .insertSong(
+                                        track
+                                            .toSongEntity()
+                                            .copy(
+                                                inLibrary = Config.REMOVED_SONG_DATE_TIME,
+                                            ),
+                                    ).singleOrNull()
+                                    ?.let {
+                                        log("Insert song: $it")
+                                    }
+                            }
                         }
                         _tracks.update {
                             val newList = it.toMutableList()
-                            newList.addAll(res.first ?: emptyList())
+                            newList.addAll(appended)
                             newList
                         }
                         if (res.second.isNullOrEmpty()) {
@@ -409,6 +435,7 @@ class PlaylistViewModel(
     private fun getPlaylistEntity(
         id: String,
         playlistBrowse: PlaylistBrowse? = null,
+        fallbackErrorMessage: String? = null,
     ) {
         playlistEntityJob?.cancel()
         playlistEntityJob =
@@ -444,7 +471,7 @@ class PlaylistViewModel(
                                 log("Insert song: $it")
                             }
                     }
-                } else if (playlistEntity != null) {
+                } else if (playlistEntity != null && !playlistEntity.tracks.isNullOrEmpty()) {
                     _playlistEntity.value = playlistEntity
                     playlistRepository.updatePlaylistInLibrary(
                         playlistId = id,
@@ -474,7 +501,9 @@ class PlaylistViewModel(
                             .getSongsByListVideoId(it)
                             .singleOrNull()
                             ?.let { song ->
-                                _tracks.value = song.map { it.toTrack() }
+                                val mapped = song.map { s -> s.toTrack() }
+                                com.maxrave.domain.data.player.TrackMetadataRegistry.putAll(mapped)
+                                _tracks.value = mapped
                             }
                     }
                     _tracksListState.value = ListState.PAGINATION_EXHAUST
@@ -497,7 +526,7 @@ class PlaylistViewModel(
                             }
                     }
                 } else {
-                    _uiState.value = Error("Empty response")
+                    _uiState.value = Error(fallbackErrorMessage ?: "Empty response")
                 }
             }
     }
@@ -565,13 +594,13 @@ class PlaylistViewModel(
                                 Res.string.playlist,
                             )
                         } \"${data.title}\"",
-                        playlistType = PlaylistType.PLAYLIST,
+                        playlistType = if (data.isRadio) PlaylistType.RADIO else PlaylistType.PLAYLIST,
                         continuation = continuation.value,
                     ),
                 )
                 loadMediaItem(
                     clickedSong,
-                    Config.PLAYLIST_CLICK,
+                    if (data.isRadio) Config.RADIO_CLICK else Config.PLAYLIST_CLICK,
                     index,
                 )
             }
@@ -596,13 +625,13 @@ class PlaylistViewModel(
                                 Res.string.playlist,
                             )
                         } \"${data.title}\"",
-                        playlistType = PlaylistType.PLAYLIST,
+                        playlistType = if (data.isRadio) PlaylistType.RADIO else PlaylistType.PLAYLIST,
                         continuation = continuation.value,
                     ),
                 )
                 loadMediaItem(
                     clickedSong,
-                    Config.PLAYLIST_CLICK,
+                    if (data.isRadio) Config.RADIO_CLICK else Config.PLAYLIST_CLICK,
                     0,
                 )
             }
