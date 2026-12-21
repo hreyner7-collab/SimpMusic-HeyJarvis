@@ -957,8 +957,8 @@ class LocalPlaylistViewModel(
                         if (refresh) {
                             getTracksPagingState(id, _uiState.value.filterState)
                         }
-                        pl.tracks?.take(2)?.let { topIds ->
-                            streamPrewarmer?.prewarmVideoIds(topIds, maxTracks = 2)
+                        pl.tracks?.take(4)?.let { topIds ->
+                            streamPrewarmer?.prewarmVideoIds(topIds, maxTracks = 4)
                         }
                     }
                 },

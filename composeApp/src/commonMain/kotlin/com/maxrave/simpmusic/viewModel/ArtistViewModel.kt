@@ -24,6 +24,7 @@ import com.maxrave.domain.repository.SongRepository
 import com.maxrave.domain.utils.Resource
 import com.maxrave.simpmusic.extension.toArtistScreenData
 import com.maxrave.simpmusic.utils.FastPageCache
+import com.maxrave.simpmusic.utils.StreamPrewarmer
 import com.maxrave.simpmusic.viewModel.ArtistScreenState.Error
 import com.maxrave.simpmusic.viewModel.ArtistScreenState.Loading
 import com.maxrave.simpmusic.viewModel.ArtistScreenState.Success
@@ -69,11 +70,31 @@ class ArtistViewModel(
     val artistScreenState: StateFlow<ArtistScreenState> = _artistScreenState
 
     private var browseArtistJob: Job? = null
+    private val streamPrewarmer: StreamPrewarmer? by lazy { runCatching { getKoin().get<StreamPrewarmer>() }.getOrNull() }
+
+    private fun prewarmArtistTopSongs(browse: ArtistBrowse) {
+        val topSongs =
+            browse.songs?.results
+                .orEmpty()
+                .filter { it.videoId.isNotBlank() && !it.isLive }
+                .take(5)
+        if (topSongs.isEmpty()) return
+        topSongs.forEach { song ->
+            com.maxrave.domain.data.player.TrackMetadataRegistry.put(
+                videoId = song.videoId,
+                title = song.title,
+                artists = song.artists?.joinToString(", ") { it.name }.orEmpty().ifBlank { browse.name },
+                durationSeconds = song.durationSeconds.takeIf { it > 0 },
+            )
+        }
+        streamPrewarmer?.prewarmVideoIds(topSongs.map { it.videoId }, maxTracks = 5)
+    }
 
     fun browseArtist(channelId: String) {
         val cachedArtist = FastPageCache.getArtist(channelId)
         _artistScreenState.value =
             if (cachedArtist != null) {
+                prewarmArtistTopSongs(cachedArtist)
                 Success(cachedArtist.toArtistScreenData())
             } else {
                 Loading
@@ -109,6 +130,7 @@ class ArtistViewModel(
                         }
                         _artistScreenState.value =
                             Success(data.toArtistScreenData())
+                        prewarmArtistTopSongs(data)
                     }
 
                     is Resource.Error ->

@@ -75,7 +75,7 @@ class AlbumViewModel(
                     )
                 }
                 getAlbumFlow(browseId)
-                streamPrewarmer?.prewarmTracks(cached.tracks, maxTracks = 2)
+                streamPrewarmer?.prewarmTracks(cached.tracks, maxTracks = 5)
                 return@launch
             }
             albumRepository.getAlbumData(browseId).collectLatest { res ->
@@ -129,7 +129,7 @@ class AlbumViewModel(
                                 }
                             }
                             getAlbumFlow(browseId)
-                            streamPrewarmer?.prewarmTracks(data.tracks, maxTracks = 2)
+                            streamPrewarmer?.prewarmTracks(data.tracks, maxTracks = 5)
                         } else {
                             makeToast(getString(Res.string.error) + ": Null data")
                             _uiState.update {

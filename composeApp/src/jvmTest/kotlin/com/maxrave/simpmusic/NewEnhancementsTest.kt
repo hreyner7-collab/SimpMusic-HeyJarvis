@@ -255,6 +255,11 @@ class NewEnhancementsTest {
             // Re-calling within cooldown must not re-fetch fresh_1
             val dupJobs = prewarmer.prewarmTracks(listOf(makeTrack("fresh_1", "Shutdown")), maxTracks = 1)
             assertTrue(dupJobs.isEmpty(), "Cooldown must prevent duplicate network prewarm calls")
+
+            // VIP prewarmImmediate must bypass background semaphore and cancel competing jobs
+            val vipJobs = prewarmer.prewarmImmediate("vip_pressed_track", cancelOthers = true)
+            vipJobs.forEach { it.join() }
+            assertTrue(resolvedIds.contains("vip_pressed_track"), "VIP press-down prewarm must resolve immediately")
         }
 
     @Test

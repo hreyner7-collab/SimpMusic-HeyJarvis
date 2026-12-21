@@ -213,7 +213,7 @@ class PlaylistViewModel(
                         ),
                 )
             _tracks.value = data.tracks
-            streamPrewarmer?.prewarmTracks(data.tracks, maxTracks = 2)
+            streamPrewarmer?.prewarmTracks(data.tracks, maxTracks = 5)
             _continuation.value = cachedPlaylist.continuation
             _tracksListState.value =
                 if (cachedPlaylist.continuation.isNullOrEmpty()) ListState.PAGINATION_EXHAUST else ListState.IDLE
@@ -259,7 +259,7 @@ class PlaylistViewModel(
                                 ),
                         )
                     _tracks.value = browse.tracks
-                    streamPrewarmer?.prewarmTracks(browse.tracks, maxTracks = 2)
+                    streamPrewarmer?.prewarmTracks(browse.tracks, maxTracks = 5)
                     _continuation.value = null
                     _tracksListState.value = ListState.PAGINATION_EXHAUST
                     getPlaylistEntity(id = browse.id, playlistBrowse = browse)
@@ -309,7 +309,7 @@ class PlaylistViewModel(
                                             ),
                                     )
                                 _tracks.value = data.first.tracks
-                                streamPrewarmer?.prewarmTracks(data.first.tracks, maxTracks = 2)
+                                streamPrewarmer?.prewarmTracks(data.first.tracks, maxTracks = 5)
                                 _continuation.value = data.second
                                 _tracksListState.value =
                                     if (data.second.isNullOrEmpty()) ListState.PAGINATION_EXHAUST else ListState.IDLE
@@ -363,7 +363,7 @@ class PlaylistViewModel(
                                             ),
                                     )
                                 _tracks.value = data.first.tracks
-                                streamPrewarmer?.prewarmTracks(data.first.tracks, maxTracks = 2)
+                                streamPrewarmer?.prewarmTracks(data.first.tracks, maxTracks = 5)
                                 _continuation.value = data.second
                                 _tracksListState.value =
                                     if (data.second.isNullOrEmpty()) ListState.PAGINATION_EXHAUST else ListState.IDLE

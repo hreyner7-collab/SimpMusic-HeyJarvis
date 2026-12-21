@@ -141,12 +141,21 @@ class HomeViewModel(
                             .flatMap { shelf -> shelf.contents.asSequence() }
                             .filterNotNull()
                             .filter { item -> !item.videoId.isNullOrBlank() && !item.isLive }
-                            .mapNotNull { item -> item.videoId }
-                            .distinct()
-                            .take(3)
+                            .distinctBy { item -> item.videoId }
+                            .take(5)
                             .toList()
-                    if (topHomeSongs.isNotEmpty()) {
-                        streamPrewarmer?.prewarmVideoIds(topHomeSongs, maxTracks = 3)
+                    topHomeSongs.forEach { item ->
+                        val vid = item.videoId ?: return@forEach
+                        com.maxrave.domain.data.player.TrackMetadataRegistry.put(
+                            videoId = vid,
+                            title = item.title,
+                            artists = item.artists?.joinToString(", ") { it.name }.orEmpty(),
+                            durationSeconds = null,
+                        )
+                    }
+                    val topHomeSongIds = topHomeSongs.mapNotNull { it.videoId }
+                    if (topHomeSongIds.isNotEmpty()) {
+                        streamPrewarmer?.prewarmVideoIds(topHomeSongIds, maxTracks = 5)
                     }
                 }
             }

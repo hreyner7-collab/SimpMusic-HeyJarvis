@@ -205,8 +205,8 @@ class SearchViewModel(
                             }
                             if (songsList.isNotEmpty()) {
                                 streamPrewarmer?.prewarmTracks(
-                                    songsList.take(3).map { it.toTrack() },
-                                    maxTracks = 3,
+                                    songsList.take(5).map { it.toTrack() },
+                                    maxTracks = 5,
                                 )
                             }
                         }
@@ -275,8 +275,8 @@ class SearchViewModel(
                                 publishCurrent()
                                 if (it.isNotEmpty()) {
                                     streamPrewarmer?.prewarmTracks(
-                                        it.take(3).map { s -> s.toTrack() },
-                                        maxTracks = 3,
+                                        it.take(5).map { s -> s.toTrack() },
+                                        maxTracks = 5,
                                     )
                                 }
                             }

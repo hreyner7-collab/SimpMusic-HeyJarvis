@@ -55,13 +55,14 @@ class StreamPrewarmer(
     private val dataStoreManager: DataStoreManager,
     private val songRepository: SongRepository? = null,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val maxConcurrent: Int = 2,
+    private val maxConcurrent: Int = 3,
     private val cooldown: Duration = 120.seconds,
     private val resolveTimeoutMs: Long = 12_000L,
     private val timeSource: TimeSource = TimeSource.Monotonic,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val semaphore = Semaphore(maxConcurrent.coerceAtLeast(1))
+    private val vipSemaphore = Semaphore(2)
     private val lock = Any()
     private val recentMarks = LinkedHashMap<String, TimeMark>(64)
     private val activeJobs = LinkedHashMap<String, Job>(16)
@@ -88,12 +89,24 @@ class StreamPrewarmer(
     }
 
     /**
-     * Triggered on pointer-down (~60-150ms before tap release) or 75ms desktop hover dwell so
+     * Triggered on pointer-down (~60-150ms before tap release) or 30ms desktop hover dwell so
      * stream extraction starts before the click callback even fires.
+     *
+     * Bypasses the background screen-prewarm [semaphore] (using [vipSemaphore]) so a hovered or
+     * pressed song NEVER stalls behind lower-priority list prewarms. When [cancelOthers] is true
+     * (finger/mouse press-down), competing background prewarms are cancelled immediately.
      */
-    fun prewarmImmediate(videoId: String): List<Job> {
+    fun prewarmImmediate(
+        videoId: String,
+        cancelOthers: Boolean = false,
+    ): List<Job> {
         if (videoId.isBlank()) return emptyList()
-        return prewarmVideoIds(listOf(videoId), maxTracks = 1)
+        if (cancelOthers) {
+            onUserPlaybackRequested(videoId)
+        }
+        if (!claimSlot(videoId)) return emptyList()
+        val job = launchPrewarmJob(videoId = videoId, track = null, gate = vipSemaphore, respectBackoff = false)
+        return listOf(job)
     }
 
     fun prewarmTracks(
@@ -133,69 +146,77 @@ class StreamPrewarmer(
         if (selected.isEmpty()) return emptyList()
 
         return selected.map { videoId ->
-            val job =
-                scope.launch {
-                    semaphore.withPermit {
-                        if (isInFailureBackoff()) return@withPermit
-                        try {
-                            val blocklist = runCatching { dataStoreManager.getPlaybackBlocklist() }.getOrNull()
-                            val track = byId[videoId]
-                            if (blocklist != null && track != null && blocklist.isTrackBlocked(track)) {
-                                return@withPermit
-                            }
-                            val localSong =
-                                songRepository?.let { repo ->
-                                    runCatching { repo.getSongById(videoId).firstOrNull() }.getOrNull()
-                                }
-                            if (localSong?.downloadState == DownloadState.STATE_DOWNLOADED) {
-                                return@withPermit
-                            }
-                            if (localSong?.isLive == true) {
-                                return@withPermit
-                            }
-                            val cachedFormat =
-                                runCatching { streamRepository.getNewFormat(videoId).firstOrNull() }.getOrNull()
-                            if (cachedFormat != null &&
-                                !cachedFormat.audioUrl.isNullOrBlank() &&
-                                !cachedFormat.expiredTime.isBefore(now().plusSeconds(120))
-                            ) {
-                                return@withPermit
-                            }
-                            val resolvedUrl =
-                                withTimeoutOrNull(resolveTimeoutMs) {
-                                    streamRepository
-                                        .getStream(
-                                            dataStoreManager = dataStoreManager,
-                                            videoId = videoId,
-                                            isDownloading = false,
-                                            isVideo = false,
-                                        ).lastOrNull()
-                                }
-                            if (!resolvedUrl.isNullOrBlank()) {
-                                recordSuccess()
-                            } else {
-                                recordFailure(videoId)
-                            }
-                        } catch (c: CancellationException) {
-                            throw c
-                        } catch (e: Exception) {
-                            recordFailure(videoId)
-                            Logger.d(TAG, "Prewarm skipped for $videoId: ${e.message}")
-                        }
-                    }
-                }
-            platformSynchronized(lock) {
-                activeJobs[videoId] = job
-            }
-            job.invokeOnCompletion {
-                platformSynchronized(lock) {
-                    if (activeJobs[videoId] === job) {
-                        activeJobs.remove(videoId)
-                    }
-                }
-            }
-            job
+            launchPrewarmJob(videoId = videoId, track = byId[videoId], gate = semaphore, respectBackoff = true)
         }
+    }
+
+    private fun launchPrewarmJob(
+        videoId: String,
+        track: Track?,
+        gate: Semaphore,
+        respectBackoff: Boolean,
+    ): Job {
+        val job =
+            scope.launch {
+                gate.withPermit {
+                    if (respectBackoff && isInFailureBackoff()) return@withPermit
+                    try {
+                        val blocklist = runCatching { dataStoreManager.getPlaybackBlocklist() }.getOrNull()
+                        if (blocklist != null && track != null && blocklist.isTrackBlocked(track)) {
+                            return@withPermit
+                        }
+                        val localSong =
+                            songRepository?.let { repo ->
+                                runCatching { repo.getSongById(videoId).firstOrNull() }.getOrNull()
+                            }
+                        if (localSong?.downloadState == DownloadState.STATE_DOWNLOADED) {
+                            return@withPermit
+                        }
+                        if (localSong?.isLive == true) {
+                            return@withPermit
+                        }
+                        val cachedFormat =
+                            runCatching { streamRepository.getNewFormat(videoId).firstOrNull() }.getOrNull()
+                        if (cachedFormat != null &&
+                            !cachedFormat.audioUrl.isNullOrBlank() &&
+                            !cachedFormat.expiredTime.isBefore(now().plusSeconds(120))
+                        ) {
+                            return@withPermit
+                        }
+                        val resolvedUrl =
+                            withTimeoutOrNull(resolveTimeoutMs) {
+                                streamRepository
+                                    .getStream(
+                                        dataStoreManager = dataStoreManager,
+                                        videoId = videoId,
+                                        isDownloading = false,
+                                        isVideo = false,
+                                    ).lastOrNull()
+                            }
+                        if (!resolvedUrl.isNullOrBlank()) {
+                            recordSuccess()
+                        } else if (respectBackoff) {
+                            recordFailure(videoId)
+                        }
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (e: Exception) {
+                        if (respectBackoff) recordFailure(videoId)
+                        Logger.d(TAG, "Prewarm skipped for $videoId: ${e.message}")
+                    }
+                }
+            }
+        platformSynchronized(lock) {
+            activeJobs[videoId] = job
+        }
+        job.invokeOnCompletion {
+            platformSynchronized(lock) {
+                if (activeJobs[videoId] === job) {
+                    activeJobs.remove(videoId)
+                }
+            }
+        }
+        return job
     }
 
     internal fun clearCooldowns() {
@@ -291,15 +312,15 @@ fun Modifier.prewarmTrackOnInteract(
                     PointerEventType.Press -> {
                         hoverJob?.cancel()
                         hoverJob = null
-                        prewarmer.prewarmImmediate(videoId)
+                        prewarmer.prewarmImmediate(videoId, cancelOthers = true)
                     }
 
                     PointerEventType.Enter -> {
                         hoverJob?.cancel()
                         hoverJob =
                             scope.launch {
-                                delay(75L)
-                                prewarmer.prewarmImmediate(videoId)
+                                delay(30L)
+                                prewarmer.prewarmImmediate(videoId, cancelOthers = false)
                             }
                     }
 
