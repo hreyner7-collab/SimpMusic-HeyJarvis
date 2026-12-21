@@ -90,6 +90,7 @@ import com.maxrave.simpmusic.ui.theme.ArtworkShape
 import com.maxrave.simpmusic.ui.theme.LocalForceDarkText
 import com.maxrave.simpmusic.ui.theme.seed
 import com.maxrave.simpmusic.ui.theme.typo
+import com.maxrave.simpmusic.utils.prewarmTrackOnInteract
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -180,6 +181,9 @@ fun SongFullWidthItems(
                     .offset { IntOffset(offsetX.value.roundToInt(), 0) }
                     .background(
                         if (isSelected) seed.copy(alpha = 0.18f) else Color.Transparent,
+                    ).prewarmTrackOnInteract(
+                        videoId = if (selectionMode) null else itemVideoId,
+                        isLive = isLive,
                     ).combinedClickable(
                         onClick = {
                             if (selectionMode) {

@@ -203,6 +203,12 @@ class SearchViewModel(
                             _searchScreenState.update { state ->
                                 state.copy(searchSongsResult = songsList)
                             }
+                            if (songsList.isNotEmpty()) {
+                                streamPrewarmer?.prewarmTracks(
+                                    songsList.take(3).map { it.toTrack() },
+                                    maxTracks = 3,
+                                )
+                            }
                         }
                         _searchScreenUIState.value = SearchScreenUIState.Success
                     }
@@ -267,8 +273,11 @@ class SearchViewModel(
                             values.data?.let {
                                 song = it
                                 publishCurrent()
-                                it.firstOrNull()?.let { topSong ->
-                                    streamPrewarmer?.prewarmTracks(listOf(topSong.toTrack()), maxTracks = 1)
+                                if (it.isNotEmpty()) {
+                                    streamPrewarmer?.prewarmTracks(
+                                        it.take(3).map { s -> s.toTrack() },
+                                        maxTracks = 3,
+                                    )
                                 }
                             }
                         }

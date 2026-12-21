@@ -142,6 +142,15 @@ abstract class BaseViewModel :
         type: String,
         index: Int? = null,
     ) {
+        val targetVideoId =
+            when (anyTrack) {
+                is Track -> anyTrack.videoId
+                is com.maxrave.domain.data.entities.SongEntity -> anyTrack.videoId
+                else -> null
+            }
+        runCatching {
+            getKoin().getOrNull<com.maxrave.simpmusic.utils.StreamPrewarmer>()?.onUserPlaybackRequested(targetVideoId)
+        }
         viewModelScope.launch {
             mediaPlayerHandler.loadMediaItem(
                 anyTrack = anyTrack,

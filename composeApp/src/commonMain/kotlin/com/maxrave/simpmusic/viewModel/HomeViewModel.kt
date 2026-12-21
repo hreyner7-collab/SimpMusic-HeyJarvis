@@ -21,6 +21,7 @@ import com.maxrave.domain.repository.HomeRepository
 import com.maxrave.domain.utils.Resource
 import com.maxrave.logger.Logger
 import com.maxrave.simpmusic.utils.FastPageCache
+import com.maxrave.simpmusic.utils.StreamPrewarmer
 import com.maxrave.simpmusic.viewModel.base.BaseViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -46,6 +47,7 @@ class HomeViewModel(
     private val dataStoreManager: DataStoreManager,
     private val homeRepository: HomeRepository,
     private val combinedMixRepository: CombinedMixRepository,
+    private val streamPrewarmer: StreamPrewarmer? = null,
 ) : BaseViewModel() {
     private val _combinedMixes: MutableStateFlow<List<CombinedMix>> = MutableStateFlow(emptyList())
     val combinedMixes: StateFlow<List<CombinedMix>> = _combinedMixes
@@ -133,6 +135,19 @@ class HomeViewModel(
                             ?.thumbnails
                             ?.lastOrNull()
                             ?.url
+                    val topHomeSongs =
+                        list
+                            .asSequence()
+                            .flatMap { shelf -> shelf.contents.asSequence() }
+                            .filterNotNull()
+                            .filter { item -> !item.videoId.isNullOrBlank() && !item.isLive }
+                            .mapNotNull { item -> item.videoId }
+                            .distinct()
+                            .take(3)
+                            .toList()
+                    if (topHomeSongs.isNotEmpty()) {
+                        streamPrewarmer?.prewarmVideoIds(topHomeSongs, maxTracks = 3)
+                    }
                 }
             }
             // Single coalesced trigger replaces 5 separate collectors + 1s cookie delay, preventing

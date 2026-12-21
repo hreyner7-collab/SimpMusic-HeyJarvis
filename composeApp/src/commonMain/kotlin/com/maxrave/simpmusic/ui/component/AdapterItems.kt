@@ -41,6 +41,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.maxrave.domain.utils.isLive
+import com.maxrave.simpmusic.utils.prewarmTrackOnInteract
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
@@ -1001,6 +1003,7 @@ fun QuickPicksItem(
                 .width(widthDp - 30.dp)
                 .focusable(true)
                 .clip(RoundedCornerShape(8.dp))
+                .prewarmTrackOnInteract(videoId = data.videoId, isLive = data.isLive)
                 .combinedClickable(
                     onClick = onClick,
                     onLongClick = onLongClick,
@@ -1126,6 +1129,7 @@ fun HomeItemSong(
                 .fillMaxSize()
                 .focusable(true)
                 .clip(RoundedCornerShape(8.dp))
+                .prewarmTrackOnInteract(videoId = data.videoId, isLive = data.isLive)
                 .combinedClickable(
                     onClick = onClick,
                     onLongClick = onLongClick,
@@ -1679,6 +1683,7 @@ fun ItemTrackChart(
                 .wrapContentSize()
                 .focusable(true)
                 .clip(RoundedCornerShape(8.dp))
+                .prewarmTrackOnInteract(videoId = data.videoId, isLive = data.isLive)
                 .clickable {
                     onClick()
                 },
