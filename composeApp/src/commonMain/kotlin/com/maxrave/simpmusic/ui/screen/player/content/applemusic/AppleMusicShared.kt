@@ -74,6 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
@@ -84,6 +85,9 @@ import com.maxrave.domain.mediaservice.handler.ControlState
 import com.maxrave.domain.mediaservice.handler.RepeatState
 import com.maxrave.domain.repository.ListenTogetherRepository
 import com.maxrave.simpmusic.Platform
+import com.maxrave.simpmusic.handoff.PlaybackHandoffManager
+import com.maxrave.simpmusic.ui.icon.MusicCast
+import kotlinx.coroutines.launch
 import com.maxrave.simpmusic.expect.ui.DeviceVolumeController
 import com.maxrave.simpmusic.extension.LeftToRight
 import com.maxrave.simpmusic.extension.formatDuration
@@ -900,15 +904,23 @@ internal fun AppleMusicActionRow(
     // the capsule needs, and a ViewModel for it would be built every time the player opens.
     val listenTogether = koinInject<ListenTogetherRepository>()
     val room by listenTogether.room.collectAsStateWithLifecycle()
+    val handoffManager = koinInject<PlaybackHandoffManager>()
+    val handoffPeers by handoffManager.peers.collectAsStateWithLifecycle()
+    val handoffScope = rememberCoroutineScope()
+    val preferredSwitchPeer =
+        remember(handoffPeers) {
+            val wantDesktop = getPlatform() != Platform.Desktop
+            handoffPeers.firstOrNull { peer ->
+                val isDesktop = peer.platform.equals("Desktop", ignoreCase = true) || peer.platform.contains("Windows", ignoreCase = true) || peer.platform.contains("PC", ignoreCase = true)
+                if (wantDesktop) isDesktop else !isDesktop
+            } ?: handoffPeers.firstOrNull()
+        }
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        // At full width the row is 274dp, more than the landscape side panel holds on a narrow
-        // tablet or Desktop window. There the segments give up width first, keeping 16dp spare, down
-        // to 36dp (the glyph still clear of the capsule's rounded ends): the row fits down to 190dp.
+        // 4 segments inside the frosted Apple Music capsule:
+        // [Output | Listen Together | 1-Tap Switch PC/Phone | Comments]
         val segmentWidth =
-            ((maxWidth - DOCK_BUTTON_SIZE * 2 - 2.dp - 16.dp) / 3).coerceIn(36.dp, CAPSULE_SEGMENT_WIDTH)
-        // A quarter of the spare width at each end, the rest between. SpaceEvenly
-        // over the full row pushed the two glyphs out to the gutters, away from the capsule.
-        val content = DOCK_BUTTON_SIZE * 2 + segmentWidth * 3 + 2.dp
+            ((maxWidth - DOCK_BUTTON_SIZE * 2 - 3.dp - 16.dp) / 4).coerceIn(32.dp, CAPSULE_SEGMENT_WIDTH)
+        val content = DOCK_BUTTON_SIZE * 2 + segmentWidth * 4 + 3.dp
         val edgeInset = ((maxWidth - content) / 4).coerceAtLeast(0.dp)
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = edgeInset),
@@ -952,6 +964,35 @@ internal fun AppleMusicActionRow(
                     width = segmentWidth,
                     highlighted = room.inRoom,
                     onClick = onOpenListenTogether,
+                )
+                Box(
+                    modifier =
+                        Modifier
+                            .width(1.dp)
+                            .fillMaxHeight()
+                            .background(Color.White.copy(alpha = 0.20f)),
+                )
+                AppleMusicCapsuleSegment(
+                    icon = SimpIcons.MusicCast,
+                    width = segmentWidth,
+                    highlighted = preferredSwitchPeer != null,
+                    onClick = {
+                        val peer = preferredSwitchPeer
+                        if (peer != null) {
+                            handoffScope.launch {
+                                val res = handoffManager.sendPlaybackTo(peer)
+                                if (res.isSuccess && lyricsAvailable && viewState != AppleMusicView.LYRICS) {
+                                    onSelectView(AppleMusicView.LYRICS)
+                                } else if (res.isFailure) {
+                                    handoffManager.refreshPeers()
+                                    onOpenOutput()
+                                }
+                            }
+                        } else {
+                            handoffManager.refreshPeers()
+                            onOpenOutput()
+                        }
+                    },
                 )
                 Box(
                     modifier =

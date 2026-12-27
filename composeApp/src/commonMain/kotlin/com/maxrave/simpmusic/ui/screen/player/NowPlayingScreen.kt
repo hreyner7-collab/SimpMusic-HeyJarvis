@@ -106,7 +106,10 @@ import com.maxrave.simpmusic.ui.component.TrackBookmarksSheet
 import com.maxrave.simpmusic.ui.component.VoteLyricsDialog
 import com.maxrave.simpmusic.ui.component.YouTubeDislikeState
 import com.maxrave.simpmusic.ui.component.rememberVisualizerStyle
+import com.maxrave.simpmusic.handoff.PlaybackHandoffManager
+import com.maxrave.simpmusic.ui.icon.GraphicEq
 import com.maxrave.simpmusic.ui.icon.KeyboardArrowDown
+import com.maxrave.simpmusic.ui.icon.MusicCast
 import com.maxrave.simpmusic.ui.icon.PushPin
 import com.maxrave.simpmusic.ui.icon.SimpIcons
 import com.maxrave.simpmusic.ui.theme.typo
@@ -1077,18 +1080,57 @@ fun NowPlayingScreenContent(
                     .padding(horizontal = 24.dp, vertical = 12.dp),
         )
 
-        if (!commentsVideoId.isNullOrBlank()) {
+        val maxBassLevel by dataStoreManager.maxBassLevel.collectAsStateWithLifecycle(initialValue = 0)
+        val handoffManager = koinInject<PlaybackHandoffManager>()
+        val handoffPeers by handoffManager.peers.collectAsStateWithLifecycle()
+        val overlayScope = rememberCoroutineScope()
+        val quickSwitchPeer =
+            remember(handoffPeers) {
+                val wantDesktop = getPlatform() != Platform.Desktop
+                handoffPeers.firstOrNull { peer ->
+                    val isDesktop =
+                        peer.platform.equals("Desktop", ignoreCase = true) ||
+                            peer.platform.contains("Windows", ignoreCase = true) ||
+                            peer.platform.contains("PC", ignoreCase = true)
+                    if (wantDesktop) isDesktop else !isDesktop
+                } ?: handoffPeers.firstOrNull()
+            }
+
+        Row(
+            modifier =
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = 56.dp, end = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // 1-Tap MAX BASS button (Off -> Heavy -> Nuclear), styled to match every Now Playing theme
+            val bassBg =
+                when (maxBassLevel) {
+                    2 -> Color(0xFFD92D20).copy(alpha = 0.88f)
+                    1 -> startColor.value.copy(alpha = 0.78f)
+                    else -> Color.Black.copy(alpha = 0.35f)
+                }
+            val bassLabel =
+                when (maxBassLevel) {
+                    2 -> "MAX BASS++"
+                    1 -> "MAX BASS"
+                    else -> "BASS"
+                }
             Surface(
                 shape = RoundedCornerShape(999.dp),
-                color = Color.Black.copy(alpha = 0.35f),
+                color = bassBg,
                 contentColor = Color.White,
                 modifier =
                     Modifier
-                        .align(Alignment.TopEnd)
-                        .statusBarsPadding()
-                        .padding(top = 56.dp, end = 16.dp)
                         .clip(RoundedCornerShape(999.dp))
-                        .clickable { showBookmarksSheet = true },
+                        .clickable {
+                            val next = (maxBassLevel + 1) % 3
+                            overlayScope.launch {
+                                dataStoreManager.setMaxBassLevel(next)
+                            }
+                        },
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -1096,16 +1138,81 @@ fun NowPlayingScreenContent(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Icon(
-                        imageVector = SimpIcons.PushPin,
-                        contentDescription = "Bookmarks",
+                        imageVector = SimpIcons.GraphicEq,
+                        contentDescription = "Max Bass",
                         tint = Color.White,
                         modifier = Modifier.size(14.dp),
                     )
                     Text(
-                        text = "Bookmarks",
+                        text = bassLabel,
                         style = typo().labelSmall,
                         color = Color.White,
                     )
+                }
+            }
+
+            // 1-Tap Switch to PC/Phone pill for non-Apple-Music styles (Apple Music has it inside its bottom capsule)
+            if (nowPlayingStyle != DataStoreManager.NOW_PLAYING_STYLE_APPLE_MUSIC && quickSwitchPeer != null) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = startColor.value.copy(alpha = 0.72f),
+                    contentColor = Color.White,
+                    modifier =
+                        Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable {
+                                overlayScope.launch {
+                                    handoffManager.sendPlaybackTo(quickSwitchPeer)
+                                }
+                            },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = SimpIcons.MusicCast,
+                            contentDescription = "Switch to ${quickSwitchPeer.deviceName}",
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = if (getPlatform() != Platform.Desktop) "PC" else "Phone",
+                            style = typo().labelSmall,
+                            color = Color.White,
+                        )
+                    }
+                }
+            }
+
+            if (!commentsVideoId.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color.Black.copy(alpha = 0.35f),
+                    contentColor = Color.White,
+                    modifier =
+                        Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { showBookmarksSheet = true },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = SimpIcons.PushPin,
+                            contentDescription = "Bookmarks",
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = "Bookmarks",
+                            style = typo().labelSmall,
+                            color = Color.White,
+                        )
+                    }
                 }
             }
         }

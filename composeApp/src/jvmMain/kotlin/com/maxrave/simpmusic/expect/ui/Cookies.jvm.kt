@@ -66,11 +66,21 @@ actual fun PlatformWebView(
             )
             Button(
                 onClick = {
-                    openUrl("https://www.simpmusic.org/blogs/en/how-to-log-in-on-desktop-app")
+                    val targetUrl =
+                        if (initUrl.startsWith("http://") || initUrl.startsWith("https://")) {
+                            initUrl
+                        } else {
+                            "https://www.simpmusic.org/blogs/en/how-to-log-in-on-desktop-app"
+                        }
+                    openUrl(targetUrl)
                 },
             ) {
                 Text(
-                    stringResource(Res.string.open_blog_post),
+                    if (initUrl.contains("spotify", ignoreCase = true)) {
+                        "Open Spotify Login in Browser"
+                    } else {
+                        stringResource(Res.string.open_blog_post)
+                    },
                     style = typo().labelMedium,
                     color = Color.DarkGray,
                     textAlign = TextAlign.Center

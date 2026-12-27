@@ -224,7 +224,7 @@ class PlaylistViewModel(
         }
         resetData()
         loadDataJob =
-            viewModelScope.launch {
+            viewModelScope.launch(Dispatchers.IO) {
             if (id.startsWith("combined_")) {
                 val mix =
                     combinedMixRepository.getMixById(id)
@@ -325,6 +325,38 @@ class PlaylistViewModel(
                     _uiState.value = Error("Failed to load mix")
                 }
             } else {
+                // Stale-while-revalidate: if this playlist is already in local Room DB, render its
+                // cached header & tracks immediately (<20 ms) while fresh YouTube data loads in parallel.
+                var showedLocalSnapshot = false
+                val localPlaylist = runCatching { playlistRepository.getPlaylist(id).firstOrNull() }.getOrNull()
+                if (localPlaylist != null && !localPlaylist.tracks.isNullOrEmpty()) {
+                    val cachedSongs =
+                        runCatching {
+                            songRepository.getSongsByListVideoId(localPlaylist.tracks!!).firstOrNull()
+                        }.getOrNull()
+                    if (!cachedSongs.isNullOrEmpty()) {
+                        val mapped = cachedSongs.map { s -> s.toTrack() }
+                        com.maxrave.domain.data.player.TrackMetadataRegistry.putAll(mapped)
+                        _playlistEntity.value = localPlaylist
+                        _uiState.value =
+                            Success(
+                                data =
+                                    PlaylistState(
+                                        id = localPlaylist.id,
+                                        title = localPlaylist.title,
+                                        isRadio = false,
+                                        author = Author(id = "", name = localPlaylist.author ?: ""),
+                                        thumbnail = localPlaylist.thumbnails,
+                                        description = localPlaylist.description,
+                                        trackCount = localPlaylist.trackCount,
+                                        year = localPlaylist.year ?: now().year.toString(),
+                                    ),
+                            )
+                        _tracks.value = mapped
+                        streamPrewarmer?.prewarmTracks(mapped, maxTracks = 5)
+                        showedLocalSnapshot = true
+                    }
+                }
                 // This is an online playlist
                 var emitted = false
                 playlistRepository
@@ -371,11 +403,15 @@ class PlaylistViewModel(
                             }
 
                             else -> {
-                                getPlaylistEntity(id, fallbackErrorMessage = res.message)
+                                if (!showedLocalSnapshot) {
+                                    getPlaylistEntity(id, fallbackErrorMessage = res.message)
+                                } else {
+                                    _tracksListState.value = ListState.PAGINATION_EXHAUST
+                                }
                             }
                         }
                     }
-                if (!emitted) {
+                if (!emitted && !showedLocalSnapshot) {
                     getPlaylistEntity(id, fallbackErrorMessage = "Failed to load playlist")
                 }
             }
@@ -386,7 +422,7 @@ class PlaylistViewModel(
         playlistId: String,
         continuation: String?,
     ) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             if (continuation.isNullOrEmpty()) {
                 _tracksListState.value = ListState.PAGINATION_EXHAUST
                 return@launch
@@ -400,21 +436,7 @@ class PlaylistViewModel(
                     ).collectLatest { res ->
                         val appended = res.first.orEmpty()
                         com.maxrave.domain.data.player.TrackMetadataRegistry.putAll(appended)
-                        if (uiState.value.data?.isRadio != true) {
-                            appended.forEach { track ->
-                                songRepository
-                                    .insertSong(
-                                        track
-                                            .toSongEntity()
-                                            .copy(
-                                                inLibrary = Config.REMOVED_SONG_DATE_TIME,
-                                            ),
-                                    ).singleOrNull()
-                                    ?.let {
-                                        log("Insert song: $it")
-                                    }
-                            }
-                        }
+                        // Publish appended tracks to the UI immediately before persisting to SQLite.
                         _tracks.update {
                             val newList = it.toMutableList()
                             newList.addAll(appended)
@@ -426,6 +448,22 @@ class PlaylistViewModel(
                         } else {
                             _continuation.value = res.second
                             _tracksListState.value = ListState.IDLE
+                        }
+                        if (uiState.value.data?.isRadio != true && appended.isNotEmpty()) {
+                            launch(Dispatchers.IO) {
+                                appended.forEach { track ->
+                                    runCatching {
+                                        songRepository
+                                            .insertSong(
+                                                track
+                                                    .toSongEntity()
+                                                    .copy(
+                                                        inLibrary = Config.REMOVED_SONG_DATE_TIME,
+                                                    ),
+                                            ).firstOrNull()
+                                    }
+                                }
+                            }
                         }
                     }
             }
@@ -439,20 +477,19 @@ class PlaylistViewModel(
     ) {
         playlistEntityJob?.cancel()
         playlistEntityJob =
-            viewModelScope.launch {
+            viewModelScope.launch(Dispatchers.IO) {
                 val playlistEntity = playlistRepository.getPlaylist(id).firstOrNull()
                 if (playlistBrowse != null) {
                     if (playlistEntity == null) {
                         playlistRepository.insertAndReplacePlaylist(
                             playlistBrowse.toPlaylistEntity(),
                         )
-                        playlistRepository.getPlaylist(id).collectLatest { playlist ->
-                            _playlistEntity.value = playlist
-                            playlistRepository.updatePlaylistInLibrary(
-                                playlistId = id,
-                                inLibrary = now(),
-                            )
-                        }
+                        val inserted = playlistRepository.getPlaylist(id).firstOrNull()
+                        _playlistEntity.value = inserted
+                        playlistRepository.updatePlaylistInLibrary(
+                            playlistId = id,
+                            inLibrary = now(),
+                        )
                     } else {
                         _playlistEntity.value = playlistEntity
                         playlistRepository.updatePlaylistInLibrary(
@@ -460,16 +497,18 @@ class PlaylistViewModel(
                             inLibrary = now(),
                         )
                     }
-                    playlistBrowse.tracks.forEach { tracks ->
-                        songRepository
-                            .insertSong(
-                                tracks.toSongEntity().copy(
-                                    inLibrary = Config.REMOVED_SONG_DATE_TIME,
-                                ),
-                            ).firstOrNull()
-                            ?.let {
-                                log("Insert song: $it")
+                    // Persist tracks in the background without blocking playlist UI transitions.
+                    launch(Dispatchers.IO) {
+                        playlistBrowse.tracks.forEach { tracks ->
+                            runCatching {
+                                songRepository
+                                    .insertSong(
+                                        tracks.toSongEntity().copy(
+                                            inLibrary = Config.REMOVED_SONG_DATE_TIME,
+                                        ),
+                                    ).firstOrNull()
                             }
+                        }
                     }
                 } else if (playlistEntity != null && !playlistEntity.tracks.isNullOrEmpty()) {
                     _playlistEntity.value = playlistEntity

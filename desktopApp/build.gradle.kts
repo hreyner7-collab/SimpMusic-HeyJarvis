@@ -154,7 +154,7 @@ compose.desktop {
             // Balanced G1GC heap headroom (512 MB max) with fast periodic uncommit keeps idle
             // RSS/CPU low while keeping pause targets under 20 ms.
             "-Xms48m",
-            "-Xmx512m",
+            "-Xmx384m",
             "-XX:MinHeapFreeRatio=15",
             "-XX:MaxHeapFreeRatio=30",
             "-XX:+UseG1GC",
@@ -164,8 +164,8 @@ compose.desktop {
             "-XX:+CompactStrings",
             "-XX:ReservedCodeCacheSize=128m",
             "-XX:InitialCodeCacheSize=24m",
-            "-XX:MaxMetaspaceSize=320m",
-            "-XX:MaxDirectMemorySize=256m",
+            "-XX:MaxMetaspaceSize=256m",
+            "-XX:MaxDirectMemorySize=128m",
             "-XX:+UseStringDeduplication",
             "-XX:TieredStopAtLevel=4",
             "-Xshare:auto",

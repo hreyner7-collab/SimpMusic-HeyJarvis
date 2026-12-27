@@ -1,11 +1,14 @@
 package com.maxrave.simpmusic.ui.screen.login
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -164,24 +167,46 @@ fun SpotifyLoginScreen(
                 if (!desktopState.loading && desktopState.profiles.isEmpty() && desktopState.error == null) {
                     PlatformWebView(state, Config.SPOTIFY_LOG_IN_URL, aboveContent = {}, clearCookies = false, onPageFinished = {})
                 } else {
-                    BrowserLoginPanel(
-                        state = desktopState,
-                        target = BrowserLoginTarget.SPOTIFY,
-                        bottomPadding = innerPadding.calculateBottomPadding(),
-                        isMacOS = isMacOS,
-                        onRefresh = browserViewModel::refresh,
-                        onOpenFileAccess = {
-                            browserViewModel.onFileAccessRequested()
-                            openUrl("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
-                        },
-                        onSelect = { profile ->
-                            browserViewModel.importProfile(profile, BrowserLoginTarget.SPOTIFY) { cookies ->
-                                val save = viewModel.saveSpotifySpdc(cookies.cookie)
-                                save.join()
-                                !save.isCancelled && viewModel.spotifyStatus.value
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            androidx.compose.material3.Button(
+                                onClick = { openUrl(Config.SPOTIFY_LOG_IN_URL) },
+                                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF1DB954),
+                                    contentColor = Color.Black,
+                                ),
+                            ) {
+                                Text("Open Spotify Login Webpage")
                             }
-                        },
-                    )
+                            androidx.compose.material3.OutlinedButton(
+                                onClick = { devLoginSheet = true },
+                            ) {
+                                Text("Paste sp_dc")
+                            }
+                        }
+                        BrowserLoginPanel(
+                            state = desktopState,
+                            target = BrowserLoginTarget.SPOTIFY,
+                            bottomPadding = innerPadding.calculateBottomPadding(),
+                            isMacOS = isMacOS,
+                            onRefresh = browserViewModel::refresh,
+                            onOpenFileAccess = {
+                                browserViewModel.onFileAccessRequested()
+                                openUrl("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
+                            },
+                            onSelect = { profile ->
+                                browserViewModel.importProfile(profile, BrowserLoginTarget.SPOTIFY) { cookies ->
+                                    val save = viewModel.saveSpotifySpdc(cookies.cookie)
+                                    save.join()
+                                    !save.isCancelled && viewModel.spotifyStatus.value
+                                }
+                            },
+                        )
+                    }
                 }
             } else {
                 var spotifyLoginCaptured by rememberSaveable { mutableStateOf(false) }

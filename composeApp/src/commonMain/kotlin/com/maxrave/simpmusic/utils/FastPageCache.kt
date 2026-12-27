@@ -17,10 +17,10 @@ import kotlin.time.ExperimentalTime
  * between screens renders immediately without waiting on redundant network round-trips.
  */
 object FastPageCache {
-    private const val HOME_TTL_MS = 5L * 60L * 1000L
-    private const val DETAIL_TTL_MS = 10L * 60L * 1000L
-    private const val HOME_MAX_ENTRIES = 6
-    private const val MAX_ENTRIES = 24
+    private const val HOME_TTL_MS = 10L * 60L * 1000L
+    private const val DETAIL_TTL_MS = 30L * 60L * 1000L
+    private const val HOME_MAX_ENTRIES = 8
+    private const val MAX_ENTRIES = 64
     private val cacheLock = Any()
 
     private data class Entry<T>(

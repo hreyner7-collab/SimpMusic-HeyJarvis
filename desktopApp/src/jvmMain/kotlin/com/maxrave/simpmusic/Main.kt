@@ -163,13 +163,14 @@ private fun applyPreferredRenderer() {
     if (api in setOf("DIRECT3D", "OPENGL", "SOFTWARE", "METAL")) {
         System.setProperty("skiko.renderApi", api)
     } else if (System.getProperty("os.name").orEmpty().contains("win", ignoreCase = true)) {
-        System.setProperty("skiko.renderApi", "OPENGL")
+        // Native Windows Direct3D hardware pipeline for buttery-smooth 60–144+ Hz transitions.
+        System.setProperty("skiko.renderApi", "DIRECT3D")
     }
 }
 
 fun main(args: Array<String>) {
     applyPreferredRenderer()
-    WindowsProcessOptimizer.install()
+    // Unlocked all CPU cores on Windows (removed 2-core SetProcessAffinityMask chokehold that caused UI stutter).
     forceLinuxWmClass()
     runDesktopApp(args)
 }

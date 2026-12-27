@@ -52,11 +52,10 @@ object DesktopFrameGovernor : InfiniteAnimationPolicy {
         System.getProperty("os.name", "").contains("win", ignoreCase = true)
 
     @Volatile
-    var unfocusedFps: Int = if (isWindowsHost) 10 else 30
+    var unfocusedFps: Int = 30
     private const val NANOS_PER_SECOND = 1_000_000_000L
 
-    private fun effectiveUnfocusedFps(): Int =
-        if (isWindowsHost) unfocusedFps.coerceIn(5, 20) else unfocusedFps.coerceIn(5, 60)
+    private fun effectiveUnfocusedFps(): Int = unfocusedFps.coerceIn(5, 60)
 
     internal fun isGovernedAppWindow(window: Window): Boolean =
         window.type != Window.Type.UTILITY && window.name != NOW_NOTCH_WINDOW_NAME
@@ -127,7 +126,8 @@ object DesktopFrameGovernor : InfiniteAnimationPolicy {
                     !(window is Frame && (window.extendedState and Frame.ICONIFIED) != 0)
             }
         val active = KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow
-        val focusedInfiniteInterval = if (isWindowsHost) NANOS_PER_SECOND / 20L else 0L
+        // Full native monitor refresh rate (60–240 Hz VSync) when focused on Windows, matching macOS/Linux.
+        val focusedInfiniteInterval = 0L
         val next =
             when {
                 appHidden || !anyOnScreen -> Mode.OffScreen
