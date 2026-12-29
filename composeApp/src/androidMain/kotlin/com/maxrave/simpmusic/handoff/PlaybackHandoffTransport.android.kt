@@ -124,6 +124,7 @@ actual class PlaybackHandoffTransport actual constructor() {
                                         activeRoomCode = beacon.activeRoomCode,
                                         wholeHomeGroupId = beacon.wholeHomeGroupId,
                                         speakers = beacon.speakers,
+                                        accountKey = beacon.accountKey,
                                     ),
                                 )
                             }
@@ -192,6 +193,7 @@ actual class PlaybackHandoffTransport actual constructor() {
                                         activeRoomCode = beacon.activeRoomCode,
                                         wholeHomeGroupId = beacon.wholeHomeGroupId,
                                         speakers = beacon.speakers,
+                                        accountKey = beacon.accountKey,
                                     ),
                                 )
                             }

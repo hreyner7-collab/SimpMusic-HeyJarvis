@@ -141,6 +141,7 @@ internal fun AppleMusicOutputSheet(
     val cast = rememberCastReceivers(discover = true)
     val handoffManager = koinInject<PlaybackHandoffManager>()
     val handoffPeers by handoffManager.peers.collectAsStateWithLifecycle()
+    val isCloudConnected by handoffManager.isCloudConnected.collectAsStateWithLifecycle()
     val smartSpeakerManager = koinInject<SmartSpeakerManager>()
     val smartSpeakers by smartSpeakerManager.speakers.collectAsStateWithLifecycle()
     val smartSpeakerState by smartSpeakerManager.state.collectAsStateWithLifecycle()
@@ -579,7 +580,12 @@ internal fun AppleMusicOutputSheet(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "SimpMusic Wi-Fi · Handoff & Whole-Home Audio",
+                            text =
+                                if (isCloudConnected) {
+                                    "SimpMusic Connect · Cloud & Wi-Fi Live"
+                                } else {
+                                    "SimpMusic Connect · Wi-Fi Handoff"
+                                },
                             style = typo().bodySmall,
                             color = colors.subtitle,
                             modifier = Modifier.weight(1f),
@@ -629,14 +635,20 @@ internal fun AppleMusicOutputSheet(
                     handoffPeers.forEach { peer ->
                         val peerIcon = if (peer.platform == "ANDROID") SimpIcons.Smartphone else SimpIcons.Speaker
                         val inGroup = peer.deviceId in wholeHomeState.groupedPeerIds
+                        val transportBadge =
+                            when {
+                                peer.isCloudPeer && peer.host.isNotBlank() -> "Cloud + Wi-Fi"
+                                peer.isCloudPeer -> "Cloud Connect"
+                                else -> "Wi-Fi"
+                            }
                         val subtitle =
                             when {
                                 inGroup -> "In Whole-Home Group"
                                 peer.nowPlayingTitle.isNotBlank() && peer.isPlaying ->
-                                    "Playing: ${peer.nowPlayingTitle}"
+                                    "Playing: ${peer.nowPlayingTitle} · $transportBadge"
                                 peer.nowPlayingTitle.isNotBlank() ->
-                                    "Paused: ${peer.nowPlayingTitle}"
-                                else -> "Ready on Wi-Fi"
+                                    "Paused: ${peer.nowPlayingTitle} · $transportBadge"
+                                else -> "Ready · $transportBadge"
                             }
                         Row(
                             modifier =
@@ -670,6 +682,30 @@ internal fun AppleMusicOutputSheet(
                                 Text("Send", color = colors.content, style = typo().labelSmall)
                             }
                             if (peer.nowPlayingTitle.isNotBlank()) {
+                                if (peer.isCloudPeer) {
+                                    TextButton(
+                                        onClick = {
+                                            scope.launch {
+                                                val ok = handoffManager.sendRemoteControl(peer, action = "toggle")
+                                                showToast(
+                                                    if (ok) {
+                                                        if (peer.isPlaying) "Paused ${peer.deviceName}" else "Resumed ${peer.deviceName}"
+                                                    } else {
+                                                        "Could not control ${peer.deviceName}"
+                                                    },
+                                                    duration = ToastDuration.Short,
+                                                    gravity = ToastGravity.Bottom,
+                                                )
+                                            }
+                                        },
+                                    ) {
+                                        Text(
+                                            if (peer.isPlaying) "Pause" else "Play",
+                                            color = colors.content,
+                                            style = typo().labelSmall,
+                                        )
+                                    }
+                                }
                                 TextButton(
                                     onClick = {
                                         scope.launch {

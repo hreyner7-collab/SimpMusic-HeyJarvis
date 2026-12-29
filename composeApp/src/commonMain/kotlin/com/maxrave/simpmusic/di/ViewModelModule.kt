@@ -80,6 +80,7 @@ val viewModelModule =
             PlaybackHandoffManager(
                 mediaPlayerHandler = get(),
                 dataStoreManager = get(),
+                accountRepository = get(),
             )
         }
         single {

@@ -778,8 +778,8 @@ fun HomeScreen(
         PullToRefreshBox(
             modifier =
                 Modifier
-                    .then(if (LocalLiquidGlassEnabled.current) Modifier.layerBackdrop(chipBackdrop) else Modifier)
-                    .then(if (enableBlur && !atTop) Modifier.optionalHazeSource(hazeState) else Modifier),
+                    .then(if (!isDesktop && LocalLiquidGlassEnabled.current) Modifier.layerBackdrop(chipBackdrop) else Modifier)
+                    .then(if (!isDesktop && enableBlur && !atTop) Modifier.optionalHazeSource(hazeState) else Modifier),
             state = pullToRefreshState,
             onRefresh = onRefresh,
             isRefreshing = isRefreshing,
